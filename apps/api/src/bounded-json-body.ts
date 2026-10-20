@@ -52,6 +52,10 @@ export const BOUNDED_JSON_BODY_POLICIES = Object.freeze({
   organisationSeatDowngrade: Object.freeze({ maxBytes: 4_096, maxDepth: 2, maxNodes: 16 }),
   // POST /organisations/:id/seats/assign — the seat's user and requested role.
   organisationSeatAssignment: Object.freeze({ maxBytes: 4_096, maxDepth: 2, maxNodes: 32 }),
+  // POST /organisations/:id/classes — class name, description, language, layout.
+  organisationClassCreation: Object.freeze({ maxBytes: 4_096, maxDepth: 2, maxNodes: 32 }),
+  // PUT /organisations/:id/settings — classroom policy fields.
+  organisationSettingsUpdate: Object.freeze({ maxBytes: 4_096, maxDepth: 2, maxNodes: 64 }),
 } satisfies Record<string, BoundedJsonBodyPolicy>);
 
 export const PAYLOAD_TOO_LARGE = Object.freeze({

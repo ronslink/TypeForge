@@ -144,6 +144,9 @@ export const LANGUAGE_TO_LAYOUT: Record<string, LayoutId> = {
   'uk': 'cyrillic-ru',
   'el': 'greek',
   'tr': 'qwerty-us',
+  'pl': 'qwerty-us',
+  'vi': 'qwerty-us',
+  'th': 'qwerty-us',
 };
 
 /**

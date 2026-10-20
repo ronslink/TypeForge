@@ -1,4 +1,4 @@
-﻿<script lang="ts">
+<script lang="ts">
   import { onMount } from 'svelte';
   import { get } from 'svelte/store';
   import { useClerkContext } from 'svelte-clerk';
@@ -22,6 +22,8 @@
   let organizationData = $state<any>(null);
   let membersList = $state<any[]>([]);
   let seatData = $state<any>(null);
+  let classesList = $state<Array<{ id: string; name: string }>>([]);
+  let pendingInvitations = $state<Array<{ id: string; email: string; classId?: string; className?: string; invitedAt: Date; expiresAt: Date }>>([]);
   let loading = $state(true);
   let error = $state<string | null>(null);
   let showInviteModal = $state(false);
@@ -54,9 +56,11 @@
     orgId = organisations[0].org.id;
     organizationData = organisations[0].org;
 
-    const [membersRes, seatsRes] = await Promise.all([
+    const [membersRes, seatsRes, classesRes, invitesRes] = await Promise.all([
       api.api.v1.organisations[":id"].members.$get({ param: { id: orgId } }),
       api.api.v1.organisations[":id"].seats.$get({ param: { id: orgId } }),
+      api.api.v1.organisations[":id"].classes.$get({ param: { id: orgId } }),
+      api.api.v1.organisations[":id"].invitations.$get({ param: { id: orgId } }),
     ]);
 
     if (membersRes.ok) {
@@ -71,6 +75,21 @@
       const payload = await seatsRes.json();
       seatData = payload.seats;
     }
+    if (classesRes?.ok) {
+      const payload = await classesRes.json();
+      classesList = payload.classes ?? [];
+    }
+    if (invitesRes?.ok) {
+      const payload = await invitesRes.json();
+      pendingInvitations = (payload.invitations ?? []).map((inv: any) => ({
+        id: inv.id,
+        email: inv.email,
+        classId: inv.classId ?? undefined,
+        className: inv.className ?? undefined,
+        invitedAt: new Date(inv.invitedAt),
+        expiresAt: new Date(inv.expiresAt),
+      }));
+    }
   }
 
   async function handleInviteStudent(email: string, classId?: string) {
@@ -84,6 +103,16 @@
       throw new Error(formatLocalizedFailureMessage(failureFromStatus(res.status), get(t)));
     }
     await loadData();
+  }
+
+  async function handleCancelInvite(invitationId: string) {
+    if (!orgId || !api) return;
+    const res = await api.api.v1.organisations[":id"].invitations[":invitationId"].$delete({
+      param: { id: orgId, invitationId }
+    });
+    if (res.ok) {
+      await loadData();
+    }
   }
 
   async function handleStudentClick(student: any) {
@@ -368,7 +397,10 @@
 
   {#if showInviteModal}
     <InviteStudentModal
+      classes={classesList}
+      {pendingInvitations}
       onInvite={handleInviteStudent}
+      onCancelInvite={handleCancelInvite}
       onClose={() => showInviteModal = false}
     />
   {/if}

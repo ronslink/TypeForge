@@ -1,4 +1,4 @@
-﻿<script lang="ts">
+<script lang="ts">
   import { onMount } from 'svelte';
   import { get } from 'svelte/store';
   import { t } from '$lib/stores/locale';
@@ -19,6 +19,17 @@
   let dashboardStats = $state<any>(null);
   let membersList = $state<any[]>([]);
   let seatData = $state<any>(null);
+  let classesList = $state<Array<{ id: string; name: string; description?: string | null; languageCode?: string | null; layoutId?: string | null }>>([]);
+  let pendingInvitations = $state<Array<{ id: string; email: string; classId?: string; className?: string; invitedAt: Date; expiresAt: Date }>>([]);
+  let newClassName = $state('');
+  let newClassDescription = $state('');
+  let isCreatingClass = $state(false);
+  let policyPlacementEnabled = $state(true);
+  let policyPlacementCooldownHours = $state(0);
+  let policyEnforceLanguage = $state('');
+  let policyEnforceLayout = $state('');
+  let isSavingPolicies = $state(false);
+  let policySaveSuccess = $state(false);
   let loading = $state(true);
   let error = $state<string | null>(null);
   let showInviteModal = $state(false);
@@ -63,11 +74,14 @@
     orgId = organisations[0].org.id;
     organizationData = organisations[0].org;
 
-    // Fetch dashboard stats, members, and seats in parallel
-    const [dashboardRes, membersRes, seatsRes] = await Promise.all([
+    // Fetch dashboard stats, members, seats, classes, invitations, and org details in parallel
+    const [dashboardRes, membersRes, seatsRes, classesRes, invitesRes, orgDetailRes] = await Promise.all([
       api.api.v1.organisations[":id"].dashboard.$get({ param: { id: orgId } }),
       api.api.v1.organisations[":id"].members.$get({ param: { id: orgId } }),
       api.api.v1.organisations[":id"].seats.$get({ param: { id: orgId } }),
+      api.api.v1.organisations[":id"].classes.$get({ param: { id: orgId } }),
+      api.api.v1.organisations[":id"].invitations.$get({ param: { id: orgId } }),
+      api.api.v1.organisations[":id"].$get({ param: { id: orgId } }),
     ]);
 
     if (dashboardRes.ok) {
@@ -87,6 +101,31 @@
       const payload = await seatsRes.json();
       seatData = payload.seats;
     }
+    if (classesRes?.ok) {
+      const payload = await classesRes.json();
+      classesList = payload.classes ?? [];
+    }
+    if (invitesRes?.ok) {
+      const payload = await invitesRes.json();
+      pendingInvitations = (payload.invitations ?? []).map((inv: any) => ({
+        id: inv.id,
+        email: inv.email,
+        classId: inv.classId ?? undefined,
+        className: inv.className ?? undefined,
+        invitedAt: new Date(inv.invitedAt),
+        expiresAt: new Date(inv.expiresAt),
+      }));
+    }
+    if (orgDetailRes?.ok) {
+      const payload = await orgDetailRes.json();
+      const s = payload.organisation?.settings;
+      if (s) {
+        policyPlacementEnabled = s.placementTestsEnabled ?? true;
+        policyPlacementCooldownHours = s.placementTestCooldownHours ?? 0;
+        policyEnforceLanguage = s.enforceLanguage ?? '';
+        policyEnforceLayout = s.enforceLayout ?? '';
+      }
+    }
   }
 
   async function handleInviteStudent(email: string, classId?: string) {
@@ -98,6 +137,71 @@
     if (!res.ok) {
       const body = await res.json() as any;
       throw new Error(body?.error || $t('org_invite_failed'));
+    }
+    await loadData();
+  }
+
+  async function handleCancelInvite(invitationId: string) {
+    if (!orgId || !api) return;
+    const res = await api.api.v1.organisations[":id"].invitations[":invitationId"].$delete({
+      param: { id: orgId, invitationId }
+    });
+    if (res.ok) {
+      await loadData();
+    }
+  }
+
+  async function handleCreateClass() {
+    if (!orgId || !api || !newClassName.trim()) return;
+    isCreatingClass = true;
+    try {
+      const res = await api.api.v1.organisations[":id"].classes.$post({
+        param: { id: orgId },
+        json: {
+          name: newClassName.trim(),
+          description: newClassDescription.trim() || null,
+        }
+      });
+      if (res.ok) {
+        newClassName = '';
+        newClassDescription = '';
+        await loadData();
+      }
+    } finally {
+      isCreatingClass = false;
+    }
+  }
+
+  async function handleDeleteClass(classId: string) {
+    if (!orgId || !api) return;
+    const res = await api.api.v1.organisations[":id"].classes[":classId"].$delete({
+      param: { id: orgId, classId }
+    });
+    if (res.ok) {
+      await loadData();
+    }
+  }
+
+  async function handleSavePolicies() {
+    if (!orgId || !api) return;
+    isSavingPolicies = true;
+    policySaveSuccess = false;
+    try {
+      const res = await api.api.v1.organisations[":id"].settings.$put({
+        param: { id: orgId },
+        json: {
+          placementTestsEnabled: policyPlacementEnabled,
+          placementTestCooldownHours: Number(policyPlacementCooldownHours) || 0,
+          enforceLanguage: policyEnforceLanguage.trim() || null,
+          enforceLayout: policyEnforceLayout.trim() || null,
+        }
+      });
+      if (res.ok) {
+        policySaveSuccess = true;
+        setTimeout(() => { policySaveSuccess = false; }, 3000);
+      }
+    } finally {
+      isSavingPolicies = false;
     }
   }
 
@@ -656,12 +760,131 @@
       {/if}
     </div>
 
+    <!-- ── Classrooms & Classroom Policies ─────────────────── -->
+    <div class="grid md:grid-cols-2 gap-6">
+      <!-- Classrooms Management -->
+      <div class="bg-surface-container-low border border-outline-variant/20 p-6 space-y-5">
+        <div class="flex items-center justify-between">
+          <h2 class="font-label text-sm uppercase tracking-widest text-on-surface-variant">
+            Classrooms ({classesList.length})
+          </h2>
+        </div>
+
+        <form
+          class="flex flex-col sm:flex-row gap-3"
+          onsubmit={(e) => { e.preventDefault(); void handleCreateClass(); }}
+        >
+          <input
+            type="text"
+            bind:value={newClassName}
+            placeholder="e.g. Grade 9 — Period 2"
+            class="flex-1 bg-surface-container px-4 py-2.5 text-sm font-body text-on-surface border border-outline-variant/30 focus:border-primary focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={isCreatingClass || !newClassName.trim()}
+            class="notched-button bg-primary text-on-primary font-label font-bold text-xs px-5 py-2.5 hover:bg-primary-fixed-dim transition-colors disabled:opacity-50"
+          >
+            {isCreatingClass ? 'Adding…' : 'Add Class'}
+          </button>
+        </form>
+
+        {#if classesList.length === 0}
+          <p class="font-body text-sm text-on-surface-variant py-4 text-center">
+            No classes created yet. Create a class to group invited students.
+          </p>
+        {:else}
+          <div class="space-y-2">
+            {#each classesList as cls (cls.id)}
+              <div class="flex items-center justify-between px-4 py-3 bg-surface-container border border-outline-variant/15">
+                <div class="min-w-0">
+                  <p class="font-label text-sm text-on-surface truncate">{cls.name}</p>
+                  {#if cls.description}
+                    <p class="font-body text-xs text-on-surface-variant truncate">{cls.description}</p>
+                  {/if}
+                </div>
+                <button
+                  type="button"
+                  onclick={() => handleDeleteClass(cls.id)}
+                  class="font-label text-xs text-error hover:underline ml-3"
+                >
+                  Archive
+                </button>
+              </div>
+            {/each}
+          </div>
+        {/if}
+      </div>
+
+      <!-- Classroom Policies -->
+      <div class="bg-surface-container-low border border-outline-variant/20 p-6 space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="font-label text-sm uppercase tracking-widest text-on-surface-variant">
+            Classroom Policies
+          </h2>
+          {#if policySaveSuccess}
+            <span class="font-label text-xs text-secondary">Saved ✓</span>
+          {/if}
+        </div>
+
+        <label class="flex items-center justify-between gap-4 py-2 border-b border-outline-variant/15 cursor-pointer">
+          <div>
+            <span class="font-label text-sm text-on-surface block">Placement Tests Enabled</span>
+            <span class="font-body text-xs text-on-surface-variant">Allow students to take placement assessments</span>
+          </div>
+          <input type="checkbox" bind:checked={policyPlacementEnabled} class="accent-primary w-4 h-4" />
+        </label>
+
+        <div class="grid sm:grid-cols-2 gap-4 pt-1">
+          <div>
+            <label for="policy-cooldown" class="block font-label text-xs uppercase tracking-widest text-on-surface-variant mb-1.5">
+              Placement Retry Cooldown (Hours)
+            </label>
+            <input
+              id="policy-cooldown"
+              type="number"
+              min="0"
+              max="720"
+              bind:value={policyPlacementCooldownHours}
+              class="w-full bg-surface-container px-3 py-2 text-sm font-mono text-on-surface border border-outline-variant/30 focus:border-primary focus:outline-none"
+            />
+          </div>
+          <div>
+            <label for="policy-lang" class="block font-label text-xs uppercase tracking-widest text-on-surface-variant mb-1.5">
+              Enforce Language (Optional)
+            </label>
+            <input
+              id="policy-lang"
+              type="text"
+              placeholder="e.g. en, es, fr"
+              bind:value={policyEnforceLanguage}
+              class="w-full bg-surface-container px-3 py-2 text-sm font-body text-on-surface border border-outline-variant/30 focus:border-primary focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div class="pt-2 flex justify-end">
+          <button
+            type="button"
+            onclick={handleSavePolicies}
+            disabled={isSavingPolicies}
+            class="notched-button bg-surface-container-high text-on-surface font-label font-bold text-xs px-6 py-2.5 hover:bg-surface-container transition-colors disabled:opacity-50"
+          >
+            {isSavingPolicies ? 'Saving…' : 'Save Policies'}
+          </button>
+        </div>
+      </div>
+    </div>
+
   </div>
 
   <!-- ── Invite Modal ─────────────────────────────────────── -->
   {#if showInviteModal}
     <InviteStudentModal
+      classes={classesList}
+      {pendingInvitations}
       onInvite={handleInviteStudent}
+      onCancelInvite={handleCancelInvite}
       onClose={() => showInviteModal = false}
     />
   {/if}

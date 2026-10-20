@@ -62,6 +62,8 @@ describe('bounded authenticated JSON body reader', () => {
       organisationSeatUpgrade: { maxBytes: 4_096, maxDepth: 2, maxNodes: 16 },
       organisationSeatDowngrade: { maxBytes: 4_096, maxDepth: 2, maxNodes: 16 },
       organisationSeatAssignment: { maxBytes: 4_096, maxDepth: 2, maxNodes: 32 },
+      organisationClassCreation: { maxBytes: 4_096, maxDepth: 2, maxNodes: 32 },
+      organisationSettingsUpdate: { maxBytes: 4_096, maxDepth: 2, maxNodes: 64 },
     });
   });
 

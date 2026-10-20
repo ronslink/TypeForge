@@ -1,15 +1,22 @@
-﻿<script lang="ts">
+<script lang="ts">
   import { onMount } from 'svelte';
-  import { UserProfile } from 'svelte-clerk';
+  import { UserProfile, useClerkContext } from 'svelte-clerk';
   import { Keyboard } from '@typeforge/ui';
   import { layouts, getDefaultLayoutForLanguage } from '@typeforge/layouts';
   import type { Layout } from '@typeforge/layouts';
   import { ALL_LANGUAGES } from '$lib/i18n/languages';
   import { t } from '$lib/stores/locale';
+  import { createAuthenticatedFetch } from '$lib/api/authenticated-fetch';
+  import { createApiClient } from '@typeforge/api/client';
 
+  const ctx = useClerkContext();
+  const authFetch = createAuthenticatedFetch({
+    getToken: async () => (await ctx?.session?.getToken()) ?? null,
+  });
+  const api = createApiClient('', authFetch);
 
   // -------------------------------------------------------------------------
-  // Persisted preferences (localStorage)
+  // Persisted preferences (localStorage + backend sync)
   // -------------------------------------------------------------------------
   const LS_LAYOUT   = 'tf-keyboard-layout';
   const LS_LANGUAGE = 'tf-language';
@@ -22,6 +29,7 @@
   let showKeyboard     = $state(true);
   let soundEffects     = $state(false);
   let strictMode       = $state(false);
+  let hydratedFromApi  = $state(false);
 
   // Derived: the live Layout object for the keyboard preview
   const previewLayout = $derived(
@@ -40,12 +48,56 @@
   $effect(() => { localStorage.setItem(LS_SOUND,    String(soundEffects));       });
   $effect(() => { localStorage.setItem(LS_STRICT,   String(strictMode));         });
 
-  onMount(() => {
+  // Sync changes to backend when signed in
+  $effect(() => {
+    if (!hydratedFromApi || !ctx.auth.userId) return;
+    const payload = {
+      defaultLanguageCode: selectedLanguage,
+      defaultLayoutId: selectedLayout,
+      showKeyboardVisual: showKeyboard,
+      soundEnabled: soundEffects,
+    };
+    const timer = setTimeout(() => {
+      api.users.me.preferences.$put({ json: payload }).catch(() => {
+        // Non-blocking fallback to localStorage
+      });
+    }, 350);
+    return () => clearTimeout(timer);
+  });
+
+  onMount(async () => {
     selectedLayout   = localStorage.getItem(LS_LAYOUT)   ?? 'qwerty-us';
     selectedLanguage = localStorage.getItem(LS_LANGUAGE) ?? 'en';
     showKeyboard     = localStorage.getItem(LS_KEYBOARD) !== 'false';
     soundEffects     = localStorage.getItem(LS_SOUND)    === 'true';
     strictMode       = localStorage.getItem(LS_STRICT)   === 'true';
+
+    try {
+      const res = await api.users.me.$get();
+      if (res.ok) {
+        const data = (await res.json()) as {
+          user?: {
+            preferences?: {
+              defaultLanguageCode?: string;
+              defaultLayoutId?: string;
+              showKeyboardVisual?: boolean;
+              soundEnabled?: boolean;
+            };
+          };
+        };
+        const prefs = data.user?.preferences;
+        if (prefs) {
+          if (prefs.defaultLanguageCode) selectedLanguage = prefs.defaultLanguageCode;
+          if (prefs.defaultLayoutId) selectedLayout = prefs.defaultLayoutId;
+          if (typeof prefs.showKeyboardVisual === 'boolean') showKeyboard = prefs.showKeyboardVisual;
+          if (typeof prefs.soundEnabled === 'boolean') soundEffects = prefs.soundEnabled;
+        }
+      }
+    } catch {
+      // Guest or offline — localStorage preferences remain active
+    } finally {
+      hydratedFromApi = true;
+    }
   });
 </script>
 

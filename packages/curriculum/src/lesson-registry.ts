@@ -625,6 +625,108 @@ const LOCALIZED_LESSON_TITLES: Record<string, LocalizedLessonTitles> = {
     final: 'Итоговый тест на уровень владения',
     stage: 'Сертификационный тест этапа {level}',
   },
+  id: {
+    basic: 'Latihan Kata Dasar',
+    speed: 'Latihan Kecepatan dan Ketahanan',
+    final: 'Ujian Kemahiran Akhir',
+    stage: 'Ujian Sertifikasi Tahap {level}',
+  },
+  vi: {
+    basic: 'Bài tập từ vựng cơ bản',
+    speed: 'Bài tập tốc độ và sức bền',
+    final: 'Bài kiểm tra năng lực cuối cùng',
+    stage: 'Bài kiểm tra chứng nhận giai đoạn {level}',
+  },
+  pl: {
+    basic: 'Ćwiczenie słów podstawowych',
+    speed: 'Ćwiczenie szybkości i wytrzymałości',
+    final: 'Końcowy test biegłości',
+    stage: 'Test certyfikacyjny etapu {level}',
+  },
+  nl: {
+    basic: 'Oefening basiswoorden',
+    speed: 'Snelheids- en uithoudingsoefening',
+    final: 'Eindtoets vaardigheid',
+    stage: 'Certificeringstoets fase {level}',
+  },
+  cs: {
+    basic: 'Procvičování základních slov',
+    speed: 'Trénink rychlosti a výdrže',
+    final: 'Závěrečný test pokročilosti',
+    stage: 'Certifikační test úrovně {level}',
+  },
+  hu: {
+    basic: 'Alapszavak gyakorlása',
+    speed: 'Sebesség és állóképesség gyakorlat',
+    final: 'Végső jártassági vizsga',
+    stage: '{level}. szintű minősítő vizsga',
+  },
+  el: {
+    basic: 'Άσκηση βασικών λέξεων',
+    speed: 'Άσκηση ταχύτητας και αντοχής',
+    final: 'Τελική δοκιμασία επάρκειας',
+    stage: 'Δοκιμασία πιστοποίησης σταδίου {level}',
+  },
+  sv: {
+    basic: 'Övning med grundläggande ord',
+    speed: 'Hastighets- och uthållighetsövning',
+    final: 'Slutligt färdighetsprov',
+    stage: 'Certifieringsprov steg {level}',
+  },
+  no: {
+    basic: 'Øvelse med grunnleggende ord',
+    speed: 'Hastighets- og utholdenhetsøvelse',
+    final: 'Avsluttende ferdighetsprøve',
+    stage: 'Sertifiseringsprøve trinn {level}',
+  },
+  da: {
+    basic: 'Øvelse med grundlæggende ord',
+    speed: 'Hastigheds- og udholdenhedsøvelse',
+    final: 'Afsluttende færdighedsprøve',
+    stage: 'Certificeringsprøve trin {level}',
+  },
+  fi: {
+    basic: 'Perussanojen harjoitus',
+    speed: 'Nopeus- ja kestävyysharjoitus',
+    final: 'Lopullinen taitokoe',
+    stage: 'Tason {level} sertifiointikoe',
+  },
+  he: {
+    basic: 'תרגול מילים בסיסיות',
+    speed: 'תרגול מהירות וסיבולת',
+    final: 'מבחן מיומנות סופי',
+    stage: 'מבחן הסמכה שלב {level}',
+  },
+  sw: {
+    basic: 'Zoezi la Maneno ya Msingi',
+    speed: 'Zoezi la Kasi na Ustahimilivu',
+    final: 'Mtihani wa Mwisho wa Umahiri',
+    stage: 'Mtihani wa Cheti Hatua ya {level}',
+  },
+  th: {
+    basic: 'แบบฝึกหัดคำศัพท์พื้นฐาน',
+    speed: 'แบบฝึกหัดความเร็วและความทนทาน',
+    final: 'แบบทดสอบความเชี่ยวชาญขั้นสุดท้าย',
+    stage: 'แบบทดสอบรับรองระดับที่ {level}',
+  },
+  ms: {
+    basic: 'Latihan Kata Asas',
+    speed: 'Latihan Kelajuan dan Ketahanan',
+    final: 'Ujian Kecekapan Akhir',
+    stage: 'Ujian Pensijilan Tahap {level}',
+  },
+  tl: {
+    basic: 'Pagsasanay sa Batayang Salita',
+    speed: 'Pagsasanay sa Bilis at Tatag',
+    final: 'Pangwakas na Pagsusulit sa Kahusayan',
+    stage: 'Pagsusulit sa Sertipikasyon Antas {level}',
+  },
+  uk: {
+    basic: 'Вправа з базовими словами',
+    speed: 'Вправа на швидкість і витривалість',
+    final: 'Підсумковий тест на рівень володіння',
+    stage: 'Сертифікаційний тест етапу {level}',
+  },
 };
 
 const titleForLanguage = (language: string): LocalizedLessonTitles =>
@@ -687,11 +789,13 @@ const SCRIPT_MAP: Record<string, string> = {
   ar: 'arabic',
   he: 'hebrew',
   ru: 'cyrillic',
+  uk: 'cyrillic',
   ko: 'hangul',
   ja: 'hiragana',
   zh: 'han',
   hi: 'devanagari',
   el: 'greek',
+  th: 'thai',
 };
 const RTL_LANGS = ['ar', 'he'];
 

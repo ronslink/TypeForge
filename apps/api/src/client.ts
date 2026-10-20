@@ -884,6 +884,118 @@ export type OrganisationsApiType = Hono<
         outputFormat: 'json';
         status: 200;
       };
+      $post: {
+        input: {
+          param: { id: string };
+          json: {
+            name: string;
+            description?: string | null;
+            languageCode?: string | null;
+            layoutId?: string | null;
+          };
+        };
+        output: { class: OrgClass };
+        outputFormat: 'json';
+        status: 201;
+      };
+    };
+    '/:id/classes/:classId': {
+      $delete: {
+        input: {
+          param: { id: string; classId: string };
+        };
+        output: { success: boolean; classId: string };
+        outputFormat: 'json';
+        status: 200;
+      };
+    };
+    '/:id/settings': {
+      $put: {
+        input: {
+          param: { id: string };
+          json: {
+            enforceLayout?: string | null;
+            enforceLanguage?: string | null;
+            placementTestCooldownHours?: number;
+            placementTestsEnabled?: boolean;
+            defaultUiLocale?: string;
+            allowSelfEnrol?: boolean;
+          };
+        };
+        output: { settings: Record<string, unknown> };
+        outputFormat: 'json';
+        status: 200;
+      };
+    };
+    '/:id/invitations': {
+      $get: {
+        input: {
+          param: { id: string };
+        };
+        output: {
+          invitations: Array<{
+            id: string;
+            email: string;
+            role: string;
+            classId: string | null;
+            className: string | null;
+            invitedAt: string;
+            expiresAt: string;
+          }>;
+        };
+        outputFormat: 'json';
+        status: 200;
+      };
+    };
+    '/:id/invitations/:invitationId': {
+      $delete: {
+        input: {
+          param: { id: string; invitationId: string };
+        };
+        output: { success: boolean; invitationId: string };
+        outputFormat: 'json';
+        status: 200;
+      };
+    };
+    '/invitations/:token': {
+      $get: {
+        input: {
+          param: { token: string };
+        };
+        output: {
+          invitation: {
+            id: string;
+            orgId: string;
+            orgName: string;
+            classId: string | null;
+            className: string | null;
+            email: string;
+            role: string;
+            expiresAt: string;
+            acceptedAt: string | null;
+            status: 'pending' | 'accepted' | 'expired';
+          };
+        };
+        outputFormat: 'json';
+        status: 200;
+      };
+    };
+    '/invitations/:token/accept': {
+      $post: {
+        input: {
+          param: { token: string };
+        };
+        output: {
+          accepted: boolean;
+          alreadyAccepted?: boolean;
+          orgId: string;
+          orgName: string;
+          role: string;
+          classId?: string | null;
+        };
+        outputFormat: 'json';
+        status: 200;
+      };
     };
     '/:id/members': {
       $get: {

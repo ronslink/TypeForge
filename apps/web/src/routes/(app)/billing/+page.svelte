@@ -1,4 +1,4 @@
-﻿<script lang="ts">
+<script lang="ts">
   import { onMount } from 'svelte';
   import { get } from 'svelte/store';
   import { t } from '$lib/stores/locale';
@@ -94,8 +94,8 @@
     {
       id: 'team' as PlanTier,
       name: $t('billing_plan_team'),
-      price: { monthly: '$29', annual: '$249' },
-      period: '/mo',
+      price: { monthly: '$6', annual: '$6' },
+      period: '/seat/mo',
       features: [
         $t('billing_team_feat_1'),
         $t('billing_team_feat_2'),
@@ -104,6 +104,7 @@
         $t('billing_team_feat_5'),
       ],
       cta: $t('billing_upgrade_team'),
+      externalHref: '/onboarding/school?plan=90',
     },
   ]);
 
@@ -133,6 +134,10 @@
 
   async function handleUpgrade(planId: PlanTier) {
     if (planId === 'free') return;
+    if (planId === 'team') {
+      window.location.href = '/onboarding/school?plan=90';
+      return;
+    }
     
     isCheckingOut = true;
     error = null;

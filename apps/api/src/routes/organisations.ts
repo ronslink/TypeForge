@@ -10,8 +10,9 @@ import {
   boundedJsonBodyFailureResponse,
   readBoundedJsonBody,
 } from '../bounded-json-body.js';
-import { organisations, orgMembers, orgClasses, orgInvitations, orgSettings, orgBilling, subscriptionSeats, users, dailyStats, streaks, typingSessions, keyMastery } from '@typeforge/db';
-import { eq, and, or, sql, inArray, desc } from 'drizzle-orm';
+import { sendOrganisationInviteEmail } from '../email.js';
+import { organisations, orgMembers, orgClasses, classMembers, orgInvitations, orgSettings, orgBilling, subscriptionSeats, users, dailyStats, streaks, typingSessions, keyMastery } from '@typeforge/db';
+import { eq, and, or, sql, inArray, desc, isNull, gt } from 'drizzle-orm';
 import Stripe from 'stripe';
 
 const app = new Hono();
@@ -21,8 +22,226 @@ const SEAT_PRICE_CENTS = 600;
 const SEAT_PRICE_ID = process.env.STRIPE_SEAT_PRICE_ID || 'price_seat_placeholder';
 const ORG_MANAGER_ROLES = ['admin', 'teacher'] as const;
 
-// All org routes require authentication
+/**
+ * GET /organisations/invitations/:token - Public lookup of an invitation by token
+ */
+app.get('/invitations/:token', async (c) => {
+  const db = getDb(c);
+  const token = c.req.param('token') as string;
+
+  const [row] = await db
+    .select({
+      id: orgInvitations.id,
+      orgId: orgInvitations.orgId,
+      classId: orgInvitations.classId,
+      email: orgInvitations.email,
+      role: orgInvitations.role,
+      expiresAt: orgInvitations.expiresAt,
+      acceptedAt: orgInvitations.acceptedAt,
+      orgName: organisations.name,
+      className: orgClasses.name,
+    })
+    .from(orgInvitations)
+    .innerJoin(organisations, eq(orgInvitations.orgId, organisations.id))
+    .leftJoin(orgClasses, eq(orgInvitations.classId, orgClasses.id))
+    .where(eq(orgInvitations.token, token))
+    .limit(1);
+
+  if (!row) {
+    return c.json({ error: 'Invitation not found', code: 'NOT_FOUND' }, 404);
+  }
+
+  const isExpired = new Date(row.expiresAt).getTime() <= Date.now();
+  return c.json({
+    invitation: {
+      id: row.id,
+      orgId: row.orgId,
+      orgName: row.orgName,
+      classId: row.classId,
+      className: row.className,
+      email: row.email,
+      role: row.role,
+      expiresAt: row.expiresAt,
+      acceptedAt: row.acceptedAt,
+      status: row.acceptedAt ? 'accepted' : isExpired ? 'expired' : 'pending',
+    },
+  });
+});
+
+// All remaining org routes require authentication
 app.use('*', requireAuth);
+
+/**
+ * POST /organisations/invitations/:token/accept - Accept an organisation invitation
+ */
+app.post('/invitations/:token/accept', async (c) => {
+  const auth = getAuth(c)!;
+  const db = getDb(c);
+  const token = c.req.param('token') as string;
+
+  const [invite] = await db
+    .select({
+      id: orgInvitations.id,
+      orgId: orgInvitations.orgId,
+      classId: orgInvitations.classId,
+      email: orgInvitations.email,
+      role: orgInvitations.role,
+      invitedBy: orgInvitations.invitedBy,
+      expiresAt: orgInvitations.expiresAt,
+      acceptedAt: orgInvitations.acceptedAt,
+      orgName: organisations.name,
+    })
+    .from(orgInvitations)
+    .innerJoin(organisations, eq(orgInvitations.orgId, organisations.id))
+    .where(eq(orgInvitations.token, token))
+    .limit(1);
+
+  if (!invite) {
+    return c.json({ error: 'Invitation not found', code: 'NOT_FOUND' }, 404);
+  }
+
+  if (invite.acceptedAt) {
+    return c.json({
+      accepted: true,
+      alreadyAccepted: true,
+      orgId: invite.orgId,
+      orgName: invite.orgName,
+      role: invite.role,
+    });
+  }
+
+  if (new Date(invite.expiresAt).getTime() <= Date.now()) {
+    return c.json({ error: 'Invitation has expired', code: 'INVITATION_EXPIRED' }, 410);
+  }
+
+  const [existingMembership] = await db
+    .select()
+    .from(orgMembers)
+    .where(and(eq(orgMembers.orgId, invite.orgId), eq(orgMembers.userId, auth.userId)))
+    .limit(1);
+
+  if (!existingMembership) {
+    if (invite.role === 'student') {
+      const [billing] = await db
+        .select({
+          purchasedSeats: orgBilling.purchasedSeats,
+        })
+        .from(orgBilling)
+        .where(eq(orgBilling.orgId, invite.orgId))
+        .limit(1);
+
+      const [seatCountRecord] = await db
+        .select({ count: sql<number>`count(*)` })
+        .from(subscriptionSeats)
+        .where(
+          and(
+            eq(subscriptionSeats.orgId, invite.orgId),
+            or(
+              sql`${subscriptionSeats.revokedAt} IS NULL`,
+              sql`${subscriptionSeats.reassignableAt} > NOW()`
+            )
+          )
+        );
+      const dynamicSeatCount = Number(seatCountRecord?.count || 0);
+
+      if (billing && dynamicSeatCount >= billing.purchasedSeats) {
+        return c.json(
+          {
+            error: 'No available student seats in this organisation.',
+            code: 'NO_SEATS_AVAILABLE',
+          },
+          403
+        );
+      }
+
+      const [expiredSeat] = await db
+        .select()
+        .from(subscriptionSeats)
+        .where(
+          and(
+            eq(subscriptionSeats.orgId, invite.orgId),
+            sql`${subscriptionSeats.revokedAt} IS NOT NULL`,
+            sql`${subscriptionSeats.reassignableAt} <= NOW()`
+          )
+        )
+        .limit(1);
+
+      if (expiredSeat) {
+        await db
+          .update(subscriptionSeats)
+          .set({
+            userId: auth.userId,
+            allocatedAt: new Date(),
+            revokedAt: null,
+            reassignableAt: null,
+          })
+          .where(eq(subscriptionSeats.id, expiredSeat.id));
+      } else {
+        await db.insert(subscriptionSeats).values({
+          orgId: invite.orgId,
+          userId: auth.userId,
+          allocatedAt: new Date(),
+        });
+      }
+
+      await db
+        .update(orgBilling)
+        .set({
+          currentSeatCount: dynamicSeatCount + 1,
+          updatedAt: new Date(),
+        })
+        .where(eq(orgBilling.orgId, invite.orgId));
+    }
+
+    await db.insert(orgMembers).values({
+      orgId: invite.orgId,
+      userId: auth.userId,
+      role: invite.role,
+      status: 'active',
+      invitedEmail: invite.email,
+      invitedBy: invite.invitedBy,
+      joinedAt: new Date(),
+    });
+  } else if (existingMembership.status !== 'active') {
+    await db
+      .update(orgMembers)
+      .set({ status: 'active', joinedAt: new Date(), updatedAt: new Date() })
+      .where(eq(orgMembers.id, existingMembership.id));
+  }
+
+  if (invite.classId) {
+    await db
+      .insert(classMembers)
+      .values({
+        classId: invite.classId,
+        userId: auth.userId,
+      })
+      .onConflictDoNothing();
+  }
+
+  await db
+    .update(users)
+    .set({
+      accountType: 'institutional',
+      role: invite.role === 'admin' ? 'org_admin' : invite.role === 'teacher' ? 'teacher' : 'learner',
+      status: 'active',
+      updatedAt: new Date(),
+    })
+    .where(eq(users.id, auth.userId));
+
+  await db
+    .update(orgInvitations)
+    .set({ acceptedAt: new Date() })
+    .where(eq(orgInvitations.id, invite.id));
+
+  return c.json({
+    accepted: true,
+    orgId: invite.orgId,
+    orgName: invite.orgName,
+    role: invite.role,
+    classId: invite.classId,
+  });
+});
 
 /**
  * Initialize Stripe client
@@ -221,9 +440,124 @@ app.get('/:id/classes', async (c) => {
   const classes = await db
     .select()
     .from(orgClasses)
-    .where(eq(orgClasses.orgId, orgId));
+    .where(and(eq(orgClasses.orgId, orgId), eq(orgClasses.archived, false)));
   
   return c.json({ classes });
+});
+
+/**
+ * POST /organisations/:id/classes - Create a classroom
+ */
+app.post('/:id/classes', async (c) => {
+  const auth = getAuth(c)!;
+  const db = getDb(c);
+  const orgId = c.req.param('id') as string;
+  const permissionError = await requireOrgManager(c, orgId);
+  if (permissionError) return permissionError;
+
+  const parsedBody = await readBoundedJsonBody(
+    c.req.raw,
+    BOUNDED_JSON_BODY_POLICIES.organisationClassCreation
+  );
+  if (parsedBody.ok === false) return boundedJsonBodyFailureResponse(c, parsedBody);
+  const body = parsedBody.value as {
+    name?: string;
+    description?: string | null;
+    languageCode?: string | null;
+    layoutId?: string | null;
+  };
+
+  if (!body.name || !body.name.trim()) {
+    return c.json({ error: 'Class name is required', code: 'INVALID_CLASS_NAME' }, 400);
+  }
+
+  const [created] = await db
+    .insert(orgClasses)
+    .values({
+      orgId,
+      name: body.name.trim(),
+      description: body.description?.trim() || null,
+      teacherId: auth.userId,
+      languageCode: body.languageCode || null,
+      layoutId: body.layoutId || null,
+    })
+    .returning();
+
+  return c.json({ class: created }, 201);
+});
+
+/**
+ * DELETE /organisations/:id/classes/:classId - Archive a classroom
+ */
+app.delete('/:id/classes/:classId', async (c) => {
+  const db = getDb(c);
+  const orgId = c.req.param('id') as string;
+  const classId = c.req.param('classId') as string;
+  const permissionError = await requireOrgManager(c, orgId);
+  if (permissionError) return permissionError;
+
+  await db
+    .update(orgClasses)
+    .set({ archived: true, updatedAt: new Date() })
+    .where(and(eq(orgClasses.id, classId), eq(orgClasses.orgId, orgId)));
+
+  return c.json({ success: true, classId });
+});
+
+/**
+ * PUT /organisations/:id/settings - Update organisation classroom policies
+ */
+app.put('/:id/settings', async (c) => {
+  const db = getDb(c);
+  const orgId = c.req.param('id') as string;
+  const permissionError = await requireOrgManager(c, orgId);
+  if (permissionError) return permissionError;
+
+  const parsedBody = await readBoundedJsonBody(
+    c.req.raw,
+    BOUNDED_JSON_BODY_POLICIES.organisationSettingsUpdate
+  );
+  if (parsedBody.ok === false) return boundedJsonBodyFailureResponse(c, parsedBody);
+  const body = parsedBody.value as {
+    enforceLayout?: string | null;
+    enforceLanguage?: string | null;
+    placementTestCooldownHours?: number;
+    placementTestsEnabled?: boolean;
+    defaultUiLocale?: string;
+    allowSelfEnrol?: boolean;
+  };
+
+  const [updated] = await db
+    .insert(orgSettings)
+    .values({
+      orgId,
+      enforceLayout: body.enforceLayout ?? null,
+      enforceLanguage: body.enforceLanguage ?? null,
+      placementTestCooldownHours: Math.max(0, Number(body.placementTestCooldownHours ?? 0)),
+      placementTestsEnabled: body.placementTestsEnabled ?? true,
+      defaultUiLocale: body.defaultUiLocale || 'en',
+      allowSelfEnrol: body.allowSelfEnrol ?? false,
+      updatedAt: new Date(),
+    })
+    .onConflictDoUpdate({
+      target: orgSettings.orgId,
+      set: {
+        ...(body.enforceLayout !== undefined ? { enforceLayout: body.enforceLayout } : {}),
+        ...(body.enforceLanguage !== undefined ? { enforceLanguage: body.enforceLanguage } : {}),
+        ...(body.placementTestCooldownHours !== undefined
+          ? { placementTestCooldownHours: Math.max(0, Number(body.placementTestCooldownHours)) }
+          : {}),
+        ...(body.placementTestsEnabled !== undefined
+          ? { placementTestsEnabled: body.placementTestsEnabled }
+          : {}),
+        ...(body.defaultUiLocale !== undefined ? { defaultUiLocale: body.defaultUiLocale } : {}),
+        ...(body.allowSelfEnrol !== undefined ? { allowSelfEnrol: body.allowSelfEnrol } : {}),
+        updatedAt: new Date(),
+      },
+    })
+    .returning();
+
+  return c.json({ settings: updated });
 });
 
 /**
@@ -510,13 +844,65 @@ app.get('/:id/members/:userId/performance', async (c) => {
 });
 
 /**
+ * GET /organisations/:id/invitations - List pending invitations for an organisation
+ */
+app.get('/:id/invitations', async (c) => {
+  const db = getDb(c);
+  const orgId = c.req.param('id') as string;
+  const permissionError = await requireOrgManager(c, orgId);
+  if (permissionError) return permissionError;
+
+  const rows = await db
+    .select({
+      id: orgInvitations.id,
+      email: orgInvitations.email,
+      role: orgInvitations.role,
+      classId: orgInvitations.classId,
+      className: orgClasses.name,
+      invitedAt: orgInvitations.createdAt,
+      expiresAt: orgInvitations.expiresAt,
+    })
+    .from(orgInvitations)
+    .leftJoin(orgClasses, eq(orgInvitations.classId, orgClasses.id))
+    .where(
+      and(
+        eq(orgInvitations.orgId, orgId),
+        isNull(orgInvitations.acceptedAt),
+        gt(orgInvitations.expiresAt, new Date())
+      )
+    )
+    .orderBy(desc(orgInvitations.createdAt));
+
+  return c.json({ invitations: rows });
+});
+
+/**
+ * DELETE /organisations/:id/invitations/:invitationId - Cancel a pending invitation
+ */
+app.delete('/:id/invitations/:invitationId', async (c) => {
+  const db = getDb(c);
+  const orgId = c.req.param('id') as string;
+  const invitationId = c.req.param('invitationId') as string;
+  const permissionError = await requireOrgManager(c, orgId);
+  if (permissionError) return permissionError;
+
+  await db
+    .delete(orgInvitations)
+    .where(and(eq(orgInvitations.id, invitationId), eq(orgInvitations.orgId, orgId)));
+
+  return c.json({ success: true, invitationId });
+});
+
+/**
  * POST /organisations/:id/invite - Invite a member
  */
 app.post('/:id/invite', async (c) => {
   const auth = getAuth(c)!;
   const db = getDb(c);
   const orgId = c.req.param('id') as string;
-  
+  const permissionError = await requireOrgManager(c, orgId);
+  if (permissionError) return permissionError;
+
   const parsedBody = await readBoundedJsonBody(
     c.req.raw,
     BOUNDED_JSON_BODY_POLICIES.organisationInvitation
@@ -528,7 +914,7 @@ app.post('/:id/invite', async (c) => {
     classId?: string | null;
   };
   const { email, role, classId } = body;
-  
+
   // Check if we have available seats
   const [billing] = await db
     .select({
@@ -538,29 +924,55 @@ app.post('/:id/invite', async (c) => {
     .from(orgBilling)
     .where(eq(orgBilling.orgId, orgId))
     .limit(1);
-  
+
   if (billing && billing.currentSeatCount >= billing.purchasedSeats) {
-    return c.json({ 
+    return c.json({
       error: 'No available seats. Please purchase more seats.',
       code: 'NO_SEATS_AVAILABLE',
       currentSeats: billing.currentSeatCount,
       purchasedSeats: billing.purchasedSeats,
     }, 403);
   }
-  
+
   // Create invitation
   const [invitation] = await db.insert(orgInvitations).values({
     orgId,
-    classId,
+    classId: classId || null,
     email,
     role: role ?? 'student',
     invitedBy: auth.userId,
     expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), // 7 days
   }).returning();
-  
-  // TODO: Send invitation email
-  
-  return c.json({ invitation }, 201);
+
+  // Send invitation email via Resend
+  const [orgRow] = await db
+    .select({ name: organisations.name })
+    .from(organisations)
+    .where(eq(organisations.id, orgId))
+    .limit(1);
+
+  let className: string | null = null;
+  if (classId) {
+    const [classRow] = await db
+      .select({ name: orgClasses.name })
+      .from(orgClasses)
+      .where(and(eq(orgClasses.id, classId), eq(orgClasses.orgId, orgId)))
+      .limit(1);
+    className = classRow?.name ?? null;
+  }
+
+  const emailResult = await sendOrganisationInviteEmail({
+    to: email,
+    orgName: orgRow?.name || 'your institution',
+    role: invitation!.role,
+    className,
+    token: invitation!.token,
+  });
+
+  return c.json({
+    invitation,
+    emailSent: emailResult.sent,
+  }, 201);
 });
 
 /**
@@ -599,12 +1011,13 @@ app.post('/:id/billing/seats', async (c) => {
     : (process.env.STRIPE_SEAT_PRICE_ID_180 || 'price_seat_180_placeholder');
     
   const priceCents = cooldownDays === 90 ? 600 : 800;
+  const appUrl = (process.env.APP_URL || 'https://www.typingscholar.com').replace(/\/+$/, '');
 
-  // Mock checkout fallback if price IDs are not configured
-  if (priceId.includes('placeholder')) {
+  // Mock checkout fallback if price IDs or Stripe secret key are not configured
+  if (priceId.includes('placeholder') || !process.env.STRIPE_SECRET_KEY) {
     console.warn(`Mock checkout triggered for org plan. No real Stripe price ID configured.`);
     const mockSessionId = `mock_session_${Date.now()}`;
-    const url = (successUrl || `${process.env.APP_URL || 'https://typeforge.io'}/org/${orgId}/billing/success?session_id={CHECKOUT_SESSION_ID}`).replace('{CHECKOUT_SESSION_ID}', mockSessionId);
+    const url = (successUrl || `${appUrl}/org/${orgId}/billing/success?session_id={CHECKOUT_SESSION_ID}`).replace('{CHECKOUT_SESSION_ID}', mockSessionId);
     await db
       .update(orgBilling)
       .set({
@@ -668,8 +1081,8 @@ app.post('/:id/billing/seats', async (c) => {
         },
       ],
       mode: 'subscription',
-      success_url: successUrl || `${process.env.APP_URL || 'https://typeforge.io'}/org/${orgId}/billing/success?session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: cancelUrl || `${process.env.APP_URL || 'https://typeforge.io'}/org/${orgId}/billing/cancel`,
+      success_url: successUrl || `${appUrl}/org/${orgId}/billing/success?session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: cancelUrl || `${appUrl}/org/${orgId}/billing/cancel`,
       metadata: {
         orgId,
         type: 'org_seats',

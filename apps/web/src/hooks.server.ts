@@ -99,6 +99,7 @@ const authGuard: Handle = async ({ event, resolve }) => {
   const publicRoutes = [
     '/',
     '/onboarding',
+    '/invite',
     '/games/cascade',
     '/api',
     '/pricing',

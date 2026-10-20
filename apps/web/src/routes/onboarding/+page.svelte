@@ -1,4 +1,4 @@
-﻿<script lang="ts">
+<script lang="ts">
   import { writable } from 'svelte/store';
   import { t } from '$lib/stores/locale';
   import { ALL_LANGUAGES, type Language } from '$lib/i18n/languages';
@@ -128,16 +128,15 @@
   }
 
   // ============================================================================
-  // Step 3: Payment Handling
+  // Step 3: Plan Selection
   // ============================================================================
-  let isPaymentProcessing = $state(false);
-  function handleMockPayment() {
-    isPaymentProcessing = true;
-    setTimeout(() => {
-      onboardingStore.update(s => ({ ...s, hasPaid: true }));
-      isPaymentProcessing = false;
-      nextStep();
-    }, 1500);
+  function handleContinueFree() {
+    onboardingStore.update(s => ({ ...s, hasPaid: true }));
+    nextStep();
+  }
+
+  function handleChoosePro() {
+    goto('/billing?plan=pro');
   }
 
   // ============================================================================
@@ -542,55 +541,71 @@
         </div>
       {/if}
 
-      <!-- Step 3: Payment Lock -->
+      <!-- Step 3: Plan Selection -->
       {#if $onboardingStore.currentStep === 3}
-         <div class="max-w-lg mx-auto bg-surface-container-low p-8 rounded-2xl border border-surface-container shadow-2xl relative overflow-hidden">
-           <div class="absolute inset-x-0 top-0 h-2 bg-gradient-to-r from-primary to-secondary"></div>
-           
-           <!-- Pricing tier presentation -->
-           <div class="text-center mb-8">
-             <div class="inline-flex bg-primary/10 text-primary px-3 py-1 rounded-full text-xs font-bold tracking-widest uppercase mb-4">{$t('onboarding_no_subscriptions')}</div>
-             <div class="font-headline text-6xl text-on-surface mb-2">$29.99</div>
-             <div class="text-on-surface-variant text-sm">{$t('onboarding_one_time_payment')}</div>
-           </div>
+        <div class="grid md:grid-cols-3 gap-6 max-w-4xl mx-auto">
+          <!-- Free Plan -->
+          <div class="bg-surface-container-low p-6 border border-outline-variant/20 flex flex-col justify-between">
+            <div>
+              <span class="font-label text-xs uppercase tracking-widest text-on-surface-variant">{$t('pricing_plan_individual')}</span>
+              <div class="font-headline text-4xl text-on-surface mt-2 mb-1">$0</div>
+              <p class="text-xs text-on-surface-variant mb-6">{$t('pricing_no_credit_card')}</p>
+              <ul class="space-y-2 text-sm font-body text-on-surface-variant mb-6">
+                <li>✓ {$t('pricing_feature_free_1')}</li>
+                <li>✓ {$t('pricing_feature_free_2')}</li>
+                <li>✓ {$t('pricing_feature_free_3')}</li>
+              </ul>
+            </div>
+            <button
+              type="button"
+              onclick={handleContinueFree}
+              class="notched-button w-full py-3 bg-surface-container-high text-on-surface font-label font-bold text-sm hover:bg-surface-container transition-colors"
+            >
+              {$t('pricing_cta_free')}
+            </button>
+          </div>
 
-           <!-- Fake Mock Payment Inputs -->
-           <div class="space-y-4 mb-8">
-             <div>
-               <label for="card" class="block text-xs font-label uppercase tracking-widest text-on-surface-variant mb-1">{$t('onboarding_card_details')}</label>
-               <div class="flex flex-col gap-2">
-                 <input id="card" type="text" placeholder="1234 5678 9101 1121" class="w-full bg-surface-container px-4 py-3 rounded-t border border-b-0 border-outline-variant/30 text-sm focus:outline-none focus:ring-1 focus:ring-primary font-mono placeholder:opacity-40" />
-                 <div class="flex">
-                    <input type="text" placeholder="MM/YY" class="flex-1 bg-surface-container px-4 py-3 rounded-bl border border-r-0 border-outline-variant/30 text-sm focus:outline-none focus:ring-1 focus:ring-primary font-mono placeholder:opacity-40" />
-                    <input type="text" placeholder="CVC" class="flex-1 bg-surface-container px-4 py-3 rounded-br border border-outline-variant/30 text-sm focus:outline-none focus:ring-1 focus:ring-primary font-mono placeholder:opacity-40" />
-                 </div>
-               </div>
-             </div>
-             
-             <div>
-               <label for="name" class="block text-xs font-label uppercase tracking-widest text-on-surface-variant mb-1">{$t('onboarding_name_on_card')}</label>
-               <input id="name" type="text" placeholder="Jane Doe" class="w-full bg-surface-container px-4 py-3 rounded border border-outline-variant/30 text-sm focus:outline-none focus:ring-1 focus:ring-primary" />
-             </div>
-           </div>
+          <!-- Pro Plan -->
+          <div class="bg-surface-container-high p-6 border-2 border-primary flex flex-col justify-between">
+            <div>
+              <span class="font-label text-xs uppercase tracking-widest text-primary">{$t('pricing_plan_power_user')}</span>
+              <div class="font-headline text-4xl text-primary mt-2 mb-1">$9<span class="text-sm font-body text-on-surface-variant">/mo</span></div>
+              <p class="text-xs text-on-surface-variant mb-6">{$t('pricing_power_unlock')}</p>
+              <ul class="space-y-2 text-sm font-body text-on-surface mb-6">
+                <li>✓ {$t('pricing_feature_power_1')}</li>
+                <li>✓ {$t('pricing_feature_power_2')}</li>
+                <li>✓ {$t('pricing_feature_power_3')}</li>
+              </ul>
+            </div>
+            <button
+              type="button"
+              onclick={handleChoosePro}
+              class="notched-button w-full py-3 bg-primary text-on-primary font-label font-bold text-sm hover:bg-primary-fixed-dim transition-colors"
+            >
+              {$t('pricing_cta_power')}
+            </button>
+          </div>
 
-           <button 
-             onclick={handleMockPayment} 
-             disabled={isPaymentProcessing || $onboardingStore.hasPaid}
-             class="w-full py-4 rounded font-bold uppercase tracking-wider transition-all duration-300 relative overflow-hidden flex items-center justify-center 
-              {$onboardingStore.hasPaid ? 'bg-secondary text-background cursor-not-allowed' : (isPaymentProcessing ? 'bg-primary/50 text-background/50 cursor-wait' : 'bg-primary text-background hover:-translate-y-1 hover:shadow-[0_10px_20px_rgba(240,165,0,0.3)]')}"
-             >
-             {#if isPaymentProcessing}
-                <svg class="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
-                {$t('onboarding_processing')}
-             {:else if $onboardingStore.hasPaid}
-                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="mr-2"><polyline points="20 6 9 17 4 12"/></svg>
-                {$t('onboarding_payment_success')}
-             {:else}
-                {$t('onboarding_simulate_payment')}
-             {/if}
-           </button>
-           <p class="text-xs text-center text-on-surface-variant mt-4 opacity-70 italic">{$t('onboarding_payment_disclaimer')}</p>
-         </div>
+          <!-- Schools Plan -->
+          <div class="bg-surface-container-low p-6 border border-outline-variant/20 flex flex-col justify-between">
+            <div>
+              <span class="font-label text-xs uppercase tracking-widest text-on-surface-variant">{$t('pricing_plan_schools')}</span>
+              <div class="font-headline text-4xl text-on-surface mt-2 mb-1">$6<span class="text-sm font-body text-on-surface-variant">/seat/mo</span></div>
+              <p class="text-xs text-on-surface-variant mb-6">{$t('pricing_schools_subtitle')}</p>
+              <ul class="space-y-2 text-sm font-body text-on-surface-variant mb-6">
+                <li>✓ {$t('pricing_feature_school_1')}</li>
+                <li>✓ {$t('pricing_feature_school_2')}</li>
+                <li>✓ {$t('pricing_feature_school_3')}</li>
+              </ul>
+            </div>
+            <a
+              href="/onboarding/school?plan=90"
+              class="notched-button w-full py-3 bg-surface-container-high text-on-surface font-label font-bold text-sm text-center block hover:bg-surface-container transition-colors"
+            >
+              {$t('pricing_cta_school_90')}
+            </a>
+          </div>
+        </div>
       {/if}
 
       <!-- Step 4: Placement Test -->

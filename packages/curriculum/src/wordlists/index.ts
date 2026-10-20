@@ -29,6 +29,10 @@ import { japaneseWordlist } from './ja.js';
 import { koreanWordlist } from './ko.js';
 import { chineseWordlist } from './zh.js';
 import { turkishWordlist } from './tr.js';
+import { indonesianWordlist } from './id.js';
+import { vietnameseWordlist } from './vi.js';
+import { thaiWordlist } from './th.js';
+import { ukrainianWordlist } from './uk.js';
 
 // Re-export types
 export type { WordlistEntry };
@@ -94,6 +98,14 @@ const WORDLIST_MAP: Record<string, WordlistEntry[]> = {
   chinese: chineseWordlist,
   tr: turkishWordlist,
   turkish: turkishWordlist,
+  id: indonesianWordlist,
+  indonesian: indonesianWordlist,
+  vi: vietnameseWordlist,
+  vietnamese: vietnameseWordlist,
+  th: thaiWordlist,
+  thai: thaiWordlist,
+  uk: ukrainianWordlist,
+  ukrainian: ukrainianWordlist,
 };
 
 /**
