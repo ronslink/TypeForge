@@ -35,6 +35,7 @@
   import { createSessionSummaryIdempotencyKey } from '$lib/api/idempotency';
   import { layouts, getDefaultLayoutForLanguage } from '@typeforge/layouts';
   import { FAMOUS_BOOKS } from './books';
+  import { getSentencePracticeText } from './sentences';
   import { ALL_LANGUAGES } from '$lib/i18n/languages';
   import { t } from '$lib/stores/locale';
   import SeoHead from '$lib/components/SeoHead.svelte';
@@ -218,15 +219,7 @@
       const words = getRandomWords(userLanguage, 50);
       lessonChars = generateLessonSequence(words.join(' '));
     } else if (selectedMode === 'sentences') {
-      const words = getRandomWords(userLanguage, 50);
-      let text = '';
-      for (let i = 0; i < words.length; i++) {
-        let w = words[i]!;
-        if (i % 8 === 0) w = w.charAt(0).toUpperCase() + w.slice(1);
-        text += w + (i % 8 === 7 || i === words.length - 1 ? '.' : '') + ' ';
-      }
-      text = text.trim();
-      lessonChars = generateLessonSequence(text);
+      lessonChars = generateLessonSequence(getSentencePracticeText(userLanguage));
     } else if (selectedMode === 'book') {
       const book = currentBooks.find((b) => b.id === selectedBookId) || currentBooks[0];
       if (book) lessonChars = generateLessonSequence(book.excerpt);
@@ -529,42 +522,42 @@
   </SideNavBar>
 
   <!-- Main Content Area -->
-  <div class="flex-1 w-full max-w-6xl mx-auto px-4 md:px-8 py-8 lg:py-12">
+  <div class="flex-1 min-w-0 w-full max-w-6xl mx-auto px-4 md:px-8 py-8 lg:py-12">
     {#if mode === 'select'}
       <h1 class="font-headline text-4xl mb-4 text-primary">
-        {$t('practice_sandbox_title') || 'Practice Sandbox'}
+        {$t('practice_sandbox_title') || 'Typing Practice'}
       </h1>
       <p class="text-on-surface-variant mb-12 max-w-2xl text-sm">
         {$t('practice_sandbox_desc') ||
-          'Freeform typing simulation. Submitting tracks grants active backend XP profiles without unlocking Curriculum states. Select your drill sequence below.'}
+          'A little practice, every day.'}
       </p>
 
       <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-12">
         <button
           onclick={() => mountPracticeMode('words')}
-          class="bg-surface-container-low p-6 rounded-2xl border border-transparent text-left hover:border-primary hover:-translate-y-1 transition-all flex flex-col gap-3"
+          class="min-w-0 bg-surface-container-low p-6 rounded-lg border border-transparent text-left hover:border-primary hover:-translate-y-1 transition-all flex flex-col gap-3"
         >
           <h3 class="font-headline text-xl mb-2">{$t('practice_mode_words') || 'Words'}</h3>
           <p class="text-on-surface-variant text-sm flex-1">
             {$t('practice_mode_words_desc') ||
-              'Practice common words pulled natively from localized arrays'}
+              'Common words in random order.'}
           </p>
         </button>
 
         <button
           onclick={() => mountPracticeMode('sentences')}
-          class="bg-surface-container-low p-6 rounded-2xl border border-transparent text-left hover:border-primary hover:-translate-y-1 transition-all flex flex-col gap-3"
+          class="min-w-0 bg-surface-container-low p-6 rounded-lg border border-transparent text-left hover:border-primary hover:-translate-y-1 transition-all flex flex-col gap-3"
         >
           <h3 class="font-headline text-xl mb-2">{$t('practice_mode_sentences') || 'Sentences'}</h3>
           <p class="text-on-surface-variant text-sm flex-1">
-            {$t('practice_mode_sentences_desc') || 'Synthesized punctuated sentence blocks'}
+            {$t('practice_mode_sentences_desc') || 'Natural sentences from everyday life.'}
           </p>
         </button>
 
         <div
-          class="bg-surface-container-low p-6 rounded-2xl border border-transparent flex flex-col gap-3"
+          class="min-w-0 bg-surface-container-low p-6 rounded-lg border border-transparent flex flex-col gap-3"
         >
-          <div class="flex items-start justify-between gap-2">
+          <div class="flex flex-wrap items-start justify-between gap-2">
             <h3 class="font-headline text-xl">{$t('practice_mode_literature') || 'Literature'}</h3>
             {#if currentBooks.length > 0}
               <span
@@ -630,7 +623,7 @@
         <p class="text-on-surface-variant max-w-md text-center">{$t('practice_analyzing_keys')}</p>
       </div>
     {:else}
-      <div class="mb-6 flex items-center justify-between">
+      <div class="mb-6 flex flex-wrap items-center justify-between gap-3">
         <button
           onclick={() => {
             mode = 'select';
@@ -640,8 +633,8 @@
         >
           <span>{$t('practice_back_to_select')}</span>
         </button>
-        <h2 class="font-headline text-xl uppercase tracking-widest text-primary font-bold">
-          {mode}
+        <h2 class="font-headline text-lg text-primary font-bold">
+          {mode === 'words' ? $t('practice_mode_words') : mode === 'sentences' ? $t('practice_mode_sentences') : mode === 'book' ? $t('practice_mode_literature') : mode}
           {$t('nav_practice') || 'Practice'}
         </h2>
       </div>
@@ -720,8 +713,9 @@
           </div>
         </div>
       {:else}
-        <div class="w-full max-w-4xl mx-auto flex flex-col gap-8 mb-12">
+        <div class="min-w-0 w-full max-w-4xl mx-auto flex flex-col gap-6 mb-12">
           <MetricsBar
+            compact={true}
             metrics={[
               { label: $t('lesson_wpm') || 'WPM', value: currentWPM, variant: 'primary' },
               {
@@ -780,12 +774,14 @@
           {/if}
 
           <div
-            class="p-8 bg-surface-container-low rounded-2xl shadow-lg border border-surface-container relative"
+            class="min-w-0 p-4 md:p-6 bg-surface-container-low rounded-lg border border-surface-container relative"
           >
             <TypingInput
               units={prompt}
               {currentIndex}
               {errors}
+              language={userLanguage}
+              isRTL={ALL_LANGUAGES.find((language) => language.code === userLanguage)?.rtl ?? false}
               onCommittedText={handleCommittedText}
               onInputPolicy={getStrictInputDecision}
             />

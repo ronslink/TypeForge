@@ -19,6 +19,7 @@
     currentStreak?: number;
     /** Previous streak for detecting milestones */
     previousStreak?: number;
+    compact?: boolean;
   }
 
   let { 
@@ -26,7 +27,8 @@
     children, 
     wpmAnnouncementInterval = 10,
     currentStreak = 0,
-    previousStreak = 0
+    previousStreak = 0,
+    compact = false
   }: Props = $props();
 
   // ARIA live announcement state
@@ -110,6 +112,7 @@
 -->
 <div 
   class="metrics-bar flex flex-wrap gap-4" 
+  class:compact
   role="region" 
   aria-label="Typing statistics"
 >
@@ -120,12 +123,19 @@
   
   {#each metrics as metric}
     <div aria-live={getAriaLive(metric)} aria-atomic="true">
-      <StatCard
-        label={metric.label}
-        value={metric.value}
-        unit={metric.unit}
-        variant={metric.variant}
-      />
+      {#if compact}
+        <span class="metric-label font-label">{metric.label}</span>
+        <span class="metric-value font-label" class:text-primary={metric.variant === 'primary'} class:text-secondary={metric.variant === 'secondary'}>
+          {metric.value}{#if metric.unit}<small> {metric.unit}</small>{/if}
+        </span>
+      {:else}
+        <StatCard
+          label={metric.label}
+          value={metric.value}
+          unit={metric.unit}
+          variant={metric.variant}
+        />
+      {/if}
     </div>
   {/each}
   {#if children}
@@ -144,6 +154,48 @@
     );
     border-bottom: 1px solid rgba(255, 255, 255, 0.05);
     padding: 1rem;
+  }
+
+  .metrics-bar.compact {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.75rem 1rem;
+    padding: 0 0 1rem;
+    background: none;
+  }
+
+  .compact > div {
+    min-width: 0;
+  }
+
+  .metric-label {
+    display: block;
+    min-height: 1.25rem;
+    font-size: 0.6875rem;
+    line-height: 1.4;
+    letter-spacing: 0;
+    color: var(--on-surface-variant, #d6c4ac);
+    text-transform: uppercase;
+    overflow-wrap: anywhere;
+  }
+
+  .metric-value {
+    display: block;
+    font-size: 1.5rem;
+    font-weight: 700;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+
+  .metric-value small {
+    font-size: 0.75rem;
+  }
+
+  @media (min-width: 640px) {
+    .metrics-bar.compact {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
   }
 
   /* Screen reader only content */

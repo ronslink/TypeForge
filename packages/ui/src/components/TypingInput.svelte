@@ -68,6 +68,44 @@
    * never a source of physical-key scoring, and it is kept empty.
    */
   let captureEl = $state<HTMLInputElement | null>(null);
+  let textEl = $state<HTMLDivElement | null>(null);
+
+  function keepCurrentVisible() {
+    const current = textEl?.querySelector<HTMLElement>('.current');
+    if (!textEl || !current) return;
+
+    const viewport = textEl.getBoundingClientRect();
+    const character = current.getBoundingClientRect();
+    const style = getComputedStyle(textEl);
+    const lineHeight = parseFloat(style.lineHeight);
+    const paddingTop = parseFloat(style.paddingTop);
+    const paddingBottom = parseFloat(style.paddingBottom);
+    const line = Math.floor((character.top - viewport.top + textEl.scrollTop - paddingTop) / lineHeight);
+    const visibleLines = Math.max(1, Math.floor((textEl.clientHeight - paddingTop - paddingBottom + 0.5) / lineHeight));
+    const lineTop = line * lineHeight;
+
+    // Scroll whole lines so the viewport never leaves a cut-off row at its edge.
+    if (lineTop < textEl.scrollTop) {
+      textEl.scrollTop = lineTop;
+    } else if (lineTop + lineHeight > textEl.scrollTop + visibleLines * lineHeight + 0.5) {
+      textEl.scrollTop = (line - visibleLines + 1) * lineHeight;
+    }
+  }
+
+  $effect(() => {
+    currentIndex;
+    units;
+    // Measure after the character spans have updated, without moving the page.
+    const frame = requestAnimationFrame(keepCurrentVisible);
+    return () => cancelAnimationFrame(frame);
+  });
+
+  $effect(() => {
+    if (!textEl) return;
+    const observer = new ResizeObserver(keepCurrentVisible);
+    observer.observe(textEl);
+    return () => observer.disconnect();
+  });
 
   const ime = new IMEHandler();
   ime.onCommit(({ committed }) => {
@@ -229,7 +267,7 @@
 -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <div
-  class="typing-input font-label text-3xl md:text-4xl leading-relaxed tracking-tight {className}"
+  class="typing-input font-label {className}"
   class:is-rtl={isRTL}
   class:is-typing={isTypingMode}
   role="application"
@@ -237,6 +275,7 @@
   aria-describedby="typing-instructions"
   tabindex="0"
   dir={isRTL ? 'rtl' : 'ltr'}
+  lang={language}
   onkeydown={handleKeyDown}
   onfocusin={handleFocusIn}
   onfocusout={handleFocusOut}
@@ -278,20 +317,41 @@
        single text expression with no surrounding whitespace, so the rendered
        text is exactly the prompt. The cursor is drawn with ::before rather than
        as a child element, which would otherwise introduce a stray space. -->
-  {#each units as unit, i}<span class="char" class:is-space={unit.grapheme === ' '} class:correct={i < currentIndex && !errors.has(i)} class:error={errors.has(i)} class:current={i === currentIndex} aria-label={getCharStatus(i)} lang={isRTL && language === 'ar' ? 'ar' : undefined}>{unit.grapheme === ' ' ? '·' : unit.grapheme}</span>{/each}
+  <div class="typing-text" bind:this={textEl}>{#each units as unit, i}<span class="char" class:is-space={unit.grapheme === ' '} class:correct={i < currentIndex && !errors.has(i)} class:error={errors.has(i)} class:current={i === currentIndex} aria-label={getCharStatus(i)}>{unit.grapheme}</span>{/each}</div>
 </div>
 
 <style>
   .typing-input {
     position: relative;
+    min-width: 0;
+    max-width: 100%;
+    font-size: 1.5rem;
+    line-height: 1.7;
+    letter-spacing: 0;
     color: var(--on-surface, #e1e2ea);
-    opacity: 0.4;
     /* Focus indicator - amber outline */
     outline: none;
     border-radius: 2px;
-    padding: 0.5rem;
-    margin: -0.5rem;
-    transition: outline-color 0.15s ease, opacity 0.15s ease;
+    transition: outline-color 0.15s ease;
+  }
+
+  .typing-text {
+    box-sizing: border-box;
+    height: 9em;
+    padding: 0.25em 0.35em;
+    overflow-y: auto;
+    overflow-x: hidden;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: normal;
+    scrollbar-width: thin;
+    scrollbar-color: var(--outline-variant, #514535) transparent;
+  }
+
+  @media (min-width: 768px) {
+    .typing-input {
+      font-size: 1.75rem;
+    }
   }
 
   /* Visible focus indicator - amber outline */
@@ -303,7 +363,6 @@
   /* Typing mode state — also carries the focus ring, because focus normally
      lands on the off-screen capture field rather than on this element. */
   .typing-input.is-typing {
-    opacity: 0.8;
     outline: 2px solid var(--primary, #ffc56c);
     outline-offset: 4px;
   }
@@ -312,7 +371,6 @@
   .typing-input.is-rtl {
     text-align: right;
     direction: rtl;
-    unicode-bidi: bidi-override;
   }
 
   /*
@@ -337,6 +395,7 @@
 
   .char {
     position: relative;
+    color: var(--on-surface-variant, #d4c4ad);
     transition: color 0.1s ease;
   }
 
@@ -352,13 +411,19 @@
 
   .char.current {
     opacity: 1;
+    color: var(--primary, #ffc56c);
+  }
+
+  .char.is-space.current,
+  .char.is-space.error {
+    background-color: color-mix(in srgb, currentColor 20%, transparent);
   }
 
   .char.current::before {
     content: '';
     position: absolute;
-    left: 0;
-    bottom: -4px;
+    inset-inline-start: 0;
+    bottom: 0;
     width: 2px;
     height: 1.2em;
     background-color: var(--primary, #ffc56c);
