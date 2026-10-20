@@ -16,23 +16,11 @@ import Stripe from 'stripe';
 
 const app = new Hono();
 
-// Individual plan prices (in cents)
-const INDIVIDUAL_PRICES = {
-  monthly: {
-    amount: 900, // $9.00
-    priceId: process.env.STRIPE_PRICE_MONTHLY || 'price_monthly_placeholder',
-  },
-  annual: {
-    amount: 7900, // $79.00
-    priceId: process.env.STRIPE_PRICE_ANNUAL || 'price_annual_placeholder',
-  },
-};
-
 /**
  * Initialize Stripe client
  */
 function getStripe(): Stripe {
-  const secretKey = process.env.STRIPE_SECRET_KEY as string;
+  const secretKey = process.env.STRIPE_SECRET_KEY?.trim();
   if (!secretKey) {
     throw new Error('STRIPE_SECRET_KEY not configured');
   }
@@ -225,64 +213,20 @@ app.post('/checkout', requireAuth, async (c) => {
     return c.json({ error: 'Invalid interval. Must be monthly or annual', code: 'INVALID_INTERVAL' }, 400);
   }
 
-  const db = getDb(c);
   const appUrl = (process.env.APP_URL || 'https://www.typingscholar.com').replace(/\/+$/, '');
 
-  // Get price ID from environment or use default
-  const priceId = interval === 'monthly'
-    ? (process.env.STRIPE_PRICE_MONTHLY || INDIVIDUAL_PRICES.monthly.priceId)
-    : (process.env.STRIPE_PRICE_ANNUAL || INDIVIDUAL_PRICES.annual.priceId);
+  const priceId = (interval === 'monthly'
+    ? process.env.STRIPE_PRICE_MONTHLY
+    : process.env.STRIPE_PRICE_ANNUAL)?.trim();
 
-  // Mock checkout fallback if price IDs or Stripe secret key are not configured
-  if (priceId.includes('placeholder') || !process.env.STRIPE_SECRET_KEY) {
-    console.warn(`Mock checkout triggered for individual plan. No real Stripe price ID configured for ${interval}.`);
-    const mockSessionId = `mock_session_${Date.now()}`;
-    const planId = await resolvePlanId(db, undefined, 'user', interval);
-    const now = new Date();
-    const periodEnd = new Date(
-      now.getTime() + (interval === 'annual' ? 365 : 30) * 24 * 60 * 60 * 1000
-    );
-
-    const [existingSub] = await db
-      .select({ id: subscriptions.id })
-      .from(subscriptions)
-      .where(and(eq(subscriptions.entityType, 'user'), eq(subscriptions.entityId, auth.userId)))
-      .limit(1);
-
-    if (existingSub?.id) {
-      await db
-        .update(subscriptions)
-        .set({
-          planId,
-          status: 'active',
-          currentPeriodStart: now,
-          currentPeriodEnd: periodEnd,
-          cancelAt: null,
-          updatedAt: now,
-        })
-        .where(eq(subscriptions.id, existingSub.id));
-    } else {
-      await db.insert(subscriptions).values({
-        entityType: 'user',
-        entityId: auth.userId,
-        planId,
-        stripeSubscriptionId: mockSessionId,
-        status: 'active',
-        currentPeriodStart: now,
-        currentPeriodEnd: periodEnd,
-      });
-    }
-
-    const url = (successUrl || `${appUrl}/billing/success?session_id={CHECKOUT_SESSION_ID}`).replace(
-      '{CHECKOUT_SESSION_ID}',
-      mockSessionId
-    );
+  if (!priceId || priceId.toLowerCase().includes('placeholder') || !process.env.STRIPE_SECRET_KEY?.trim()) {
     return c.json({
-      checkoutUrl: url,
-      sessionId: mockSessionId,
-    });
+      error: 'Billing is temporarily unavailable. Please try again later.',
+      code: 'BILLING_NOT_CONFIGURED',
+    }, 503);
   }
 
+  const db = getDb(c);
   const stripe = getStripe();
 
   // Get or create Stripe customer

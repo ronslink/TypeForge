@@ -247,7 +247,7 @@ app.post('/invitations/:token/accept', async (c) => {
  * Initialize Stripe client
  */
 function getStripe(): Stripe {
-  const secretKey = process.env.STRIPE_SECRET_KEY as string;
+  const secretKey = process.env.STRIPE_SECRET_KEY?.trim();
   if (!secretKey) {
     throw new Error('STRIPE_SECRET_KEY not configured');
   }
@@ -1006,36 +1006,18 @@ app.post('/:id/billing/seats', async (c) => {
     return c.json({ error: 'Cooldown days must be 90 or 180', code: 'INVALID_COOLDOWN' }, 400);
   }
   
-  const priceId = cooldownDays === 90 
-    ? (process.env.STRIPE_SEAT_PRICE_ID_90 || 'price_seat_90_placeholder') 
-    : (process.env.STRIPE_SEAT_PRICE_ID_180 || 'price_seat_180_placeholder');
+  const priceId = (cooldownDays === 90
+    ? process.env.STRIPE_SEAT_PRICE_ID_90
+    : process.env.STRIPE_SEAT_PRICE_ID_180)?.trim();
     
   const priceCents = cooldownDays === 90 ? 600 : 800;
   const appUrl = (process.env.APP_URL || 'https://www.typingscholar.com').replace(/\/+$/, '');
 
-  // Mock checkout fallback if price IDs or Stripe secret key are not configured
-  if (priceId.includes('placeholder') || !process.env.STRIPE_SECRET_KEY) {
-    console.warn(`Mock checkout triggered for org plan. No real Stripe price ID configured.`);
-    const mockSessionId = `mock_session_${Date.now()}`;
-    const url = (successUrl || `${appUrl}/org/${orgId}/billing/success?session_id={CHECKOUT_SESSION_ID}`).replace('{CHECKOUT_SESSION_ID}', mockSessionId);
-    await db
-      .update(orgBilling)
-      .set({
-        stripeSubscriptionId: mockSessionId,
-        purchasedSeats: seatCount,
-        pendingSeatCount: null,
-        seatCooldownDays: cooldownDays,
-        seatPriceCents: priceCents,
-        updatedAt: new Date(),
-      })
-      .where(eq(orgBilling.orgId, orgId));
-    return c.json({ 
-      checkoutUrl: url,
-      sessionId: mockSessionId,
-      seatCount,
-      cooldownDays,
-      monthlyCost: (seatCount * priceCents) / 100,
-    });
+  if (!priceId || priceId.toLowerCase().includes('placeholder') || !process.env.STRIPE_SECRET_KEY?.trim()) {
+    return c.json({
+      error: 'Billing is temporarily unavailable. Please try again later.',
+      code: 'BILLING_NOT_CONFIGURED',
+    }, 503);
   }
 
   try {
@@ -1160,22 +1142,10 @@ app.post('/:id/billing/seats/upgrade', async (c) => {
   }
 
   if (billing.stripeSubscriptionId.startsWith('mock_session_')) {
-    const newQuantity = billing.purchasedSeats + additionalSeats;
-    await db
-      .update(orgBilling)
-      .set({
-        purchasedSeats: newQuantity,
-        updatedAt: new Date(),
-      })
-      .where(eq(orgBilling.orgId, orgId));
-
     return c.json({
-      success: true,
-      previousSeats: billing.purchasedSeats,
-      newSeats: newQuantity,
-      additionalSeats,
-      proratedCharge: false,
-    });
+      error: 'A paid subscription is required. Please complete checkout.',
+      code: 'BILLING_REQUIRES_CHECKOUT',
+    }, 409);
   }
   
   // Get current subscription
@@ -1258,33 +1228,10 @@ app.post('/:id/billing/seats/downgrade', async (c) => {
   }
 
   if (billing.stripeSubscriptionId.startsWith('mock_session_')) {
-    if (targetSeats >= billing.purchasedSeats) {
-      return c.json({ error: 'Target seats must be less than current purchased seats', code: 'INVALID_DOWNGRADE' }, 400);
-    }
-
-    if (targetSeats < billing.currentSeatCount) {
-      return c.json({
-        error: `Cannot reduce to ${targetSeats} seats when ${billing.currentSeatCount} seats are in use`,
-        code: 'SEATS_IN_USE',
-        currentSeatCount: billing.currentSeatCount,
-      }, 400);
-    }
-
-    await db
-      .update(orgBilling)
-      .set({
-        purchasedSeats: targetSeats,
-        updatedAt: new Date(),
-      })
-      .where(eq(orgBilling.orgId, orgId));
-
     return c.json({
-      success: true,
-      previousSeats: billing.purchasedSeats,
-      newSeats: targetSeats,
-      effectiveAt: 'immediate',
-      nextBillingDate: new Date(),
-    });
+      error: 'A paid subscription is required. Please complete checkout.',
+      code: 'BILLING_REQUIRES_CHECKOUT',
+    }, 409);
   }
   
   if (targetSeats >= billing.purchasedSeats) {
