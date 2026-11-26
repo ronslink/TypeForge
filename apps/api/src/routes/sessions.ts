@@ -776,7 +776,7 @@ app.get('/:id', async (c) => {
  * Legacy endpoint for completing sessions started with POST
  */
 app.put('/:id', async (c) => {
-  getAuth(c);
+  const auth = getAuth(c)!;
   const db = getDb(c);
   const sessionId = c.req.param('id');
 
@@ -825,7 +825,10 @@ app.put('/:id', async (c) => {
       consistency,
       burstWpm,
     })
-    .where(eq(typingSessions.id, sessionId))
+    // Ownership is part of the write, not a separate read: a foreign session
+    // updates no row and is reported as missing, so the endpoint cannot be used
+    // to overwrite another learner's metrics or to probe for session ids.
+    .where(and(eq(typingSessions.id, sessionId), eq(typingSessions.userId, auth.userId)))
     .returning({
       id: typingSessions.id,
       userId: typingSessions.userId,

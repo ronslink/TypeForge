@@ -39,7 +39,7 @@ let lessonId: string;
 /** The same slug as `lessonId`, but filed under a different language. */
 let germanLessonId: string;
 
-function buildApp(db: TestDatabase['db'], authUserId: string): Hono {
+function buildApp(db: TestDatabase['db'], authUserId: string, authenticated = true): Hono {
   const app = new Hono();
 
   // Stand in for the real auth + regional-routing middleware: the route only
@@ -49,7 +49,7 @@ function buildApp(db: TestDatabase['db'], authUserId: string): Hono {
     const auth: AuthState = {
       userId: authUserId,
       user: null,
-      isAuthenticated: true,
+      isAuthenticated: authenticated,
       isEmailVerified: true,
       region: 'EU',
       role: 'learner',
@@ -364,5 +364,137 @@ describe('POST /sessions (integration)', () => {
       .where(eq(userXp.userId, freshUserId));
     expect(xpRows).toHaveLength(1);
     expect(xpRows[0]!.totalXp).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * `PUT /sessions/:id` used to update by id alone: any authenticated caller who
+ * knew (or guessed) a session id could overwrite another learner's metrics.
+ * Ownership is now part of the UPDATE predicate, so a foreign session is
+ * indistinguishable from a missing one (404, not 403): that avoids leaking
+ * whether the id exists and removes the check-then-write race a separate
+ * ownership read would introduce.
+ */
+describe('PUT /sessions/:id ownership (integration)', () => {
+  let otherUserId: string;
+
+  beforeAll(async () => {
+    const [other] = await testDb.db
+      .insert(users)
+      .values({
+        clerkId: 'user_put_interloper',
+        email: 'put-interloper@example.test',
+        homeRegion: 'EU',
+        role: 'learner',
+      })
+      .returning({ id: users.id });
+    otherUserId = other!.id;
+  });
+
+  /** Completion metrics that are exactly representable as float4 columns. */
+  const completion = {
+    status: 'completed' as const,
+    durationSeconds: 42,
+    totalCharacters: 120,
+    correctCharacters: 118,
+    errors: 2,
+    wpm: 66,
+    accuracy: 98,
+    rawWpm: 70,
+    consistency: 84,
+    burstWpm: 80,
+  };
+
+  async function createOwnedSession(ownerId: string): Promise<string> {
+    const [row] = await testDb.db
+      .insert(typingSessions)
+      .values({
+        userId: ownerId,
+        languageCode: 'en',
+        layoutId: 'qwerty-us',
+        status: 'in_progress',
+        wpm: 40,
+        accuracy: 90,
+      })
+      .returning({ id: typingSessions.id });
+    return row!.id;
+  }
+
+  async function readSession(sessionId: string) {
+    const [row] = await testDb.db
+      .select()
+      .from(typingSessions)
+      .where(eq(typingSessions.id, sessionId))
+      .limit(1);
+    return row;
+  }
+
+  function putSession(
+    sessionId: string,
+    authUserId: string | null,
+    body: Record<string, unknown>
+  ) {
+    return buildApp(testDb.db, authUserId ?? '', authUserId !== null).request(
+      `/api/v1/sessions/${sessionId}`,
+      {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      }
+    );
+  }
+
+  it('lets the owner complete their own session', async () => {
+    const sessionId = await createOwnedSession(userId);
+
+    const response = await putSession(sessionId, userId, completion);
+    const body = (await response.json()) as {
+      session: { id: string; status: string; wpm: number; completedAt: string | null };
+    };
+
+    expect(response.status).toBe(200);
+    expect(body.session.id).toBe(sessionId);
+    expect(body.session.status).toBe('completed');
+    expect(body.session.wpm).toBe(66);
+    expect(body.session.completedAt).not.toBeNull();
+
+    const stored = await readSession(sessionId);
+    expect(stored).toMatchObject({
+      userId,
+      status: 'completed',
+      wpm: 66,
+      accuracy: 98,
+      durationSeconds: 42,
+      totalCharacters: 120,
+      errors: 2,
+    });
+  });
+
+  it('rejects another user and leaves the session untouched', async () => {
+    const sessionId = await createOwnedSession(userId);
+    const before = await readSession(sessionId);
+
+    const response = await putSession(sessionId, otherUserId, completion);
+
+    // A session that exists but belongs to someone else must not be writable,
+    // and must not reveal that it exists.
+    expect(response.status).toBe(404);
+    expect(((await response.json()) as { code: string }).code).toBe('NOT_FOUND');
+
+    // The attack's whole purpose was overwriting metrics; none may land.
+    expect(await readSession(sessionId)).toEqual(before);
+    expect((await readSession(sessionId))!.status).toBe('in_progress');
+    expect((await readSession(sessionId))!.wpm).toBe(40);
+  });
+
+  it('rejects an unauthenticated update', async () => {
+    const sessionId = await createOwnedSession(userId);
+    const before = await readSession(sessionId);
+
+    const response = await putSession(sessionId, null, completion);
+
+    expect(response.status).toBe(401);
+    expect(((await response.json()) as { code: string }).code).toBe('UNAUTHORIZED');
+    expect(await readSession(sessionId)).toEqual(before);
   });
 });
