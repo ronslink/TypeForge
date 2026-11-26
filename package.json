@@ -28,6 +28,7 @@
     "test:unit": "turbo run test:unit",
     "typecheck": "turbo run typecheck",
     "clean": "turbo run clean && rm -rf node_modules",
+    "deploy:prod": "node scripts/ensure-clean-pushed.mjs && vercel deploy --prod",
     "format": "prettier --write \"**/*.{ts,tsx,svelte,js,json,md}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,svelte,js,json,md}\"",
     "db:generate": "turbo run db:generate --filter=@typeforge/db",

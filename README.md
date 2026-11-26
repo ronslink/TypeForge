@@ -162,6 +162,12 @@ Deploy is **push-triggered and independent of CI**: the `e731fb7` production bui
 after its push, and `37f832b` landed 13 seconds after its push (2026-11-26T19:54:55Z), while the
 matching CI runs finished afterwards. Nothing prevents a red commit from deploying.
 
+**Manual deploys are guarded.** For a deliberate redeploy of a pushed commit, use `pnpm deploy:prod`.
+It runs [`scripts/ensure-clean-pushed.mjs`](scripts/ensure-clean-pushed.mjs) first, which refuses to
+continue when the working tree is dirty, the branch is not `master`, or `HEAD` differs from
+`origin/master`. Do not run `vercel deploy` directly: it uploads whatever is on disk, and an
+unpushed local build is how production once came to run a commit CI had never seen.
+
 **`vercel.json` ambiguity.** A `vercel.json` exists at the repo root (`buildCommand`, `regions`,
 `functions`). Vercel reads `vercel.json` from the **Root Directory**, which is `apps/web`, so the
 root file's settings are probably inert — but this could not be confirmed against the project, and
