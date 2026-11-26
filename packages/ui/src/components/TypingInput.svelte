@@ -93,8 +93,11 @@
   }
 
   $effect(() => {
-    currentIndex;
-    units;
+    // Read both so the effect re-runs when the cursor or the prompt changes.
+    // `void` keeps the dependency registration while satisfying
+    // @typescript-eslint/no-unused-expressions.
+    void currentIndex;
+    void units;
     // Measure after the character spans have updated, without moving the page.
     const frame = requestAnimationFrame(keepCurrentVisible);
     return () => cancelAnimationFrame(frame);
