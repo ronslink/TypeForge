@@ -46,3 +46,9 @@ jobs:
 
       - name: Test
         run: pnpm run test
+
+      # Vercel runs this same build on deploy, but only after merge. Without it
+      # here, a broken production build is first discovered by a failed deploy
+      # on master rather than by the PR that caused it.
+      - name: Build
+        run: pnpm run build
