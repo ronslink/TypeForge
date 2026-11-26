@@ -34,7 +34,21 @@ const CANONICAL_ORGANISATION_AUTHENTICATED_API_TARGET = new RegExp(
     `|/seats/${UUID}` +
     `|/billing/seats` +
     `|/billing/seats/upgrade` +
+    `|/classes` +
+    `|/classes/${UUID}` +
+    `|/invitations` +
+    `|/invitations/${UUID}` +
+    `|/settings` +
     `)$`,
+  'u'
+);
+
+/**
+ * Invitation accept tokens are `gen_random_uuid` values, so the token segment
+ * is reviewed as a UUID rather than a wildcard.
+ */
+const CANONICAL_INVITATION_ACCEPT_AUTHENTICATED_API_TARGET = new RegExp(
+  `^/api/v1/organisations/invitations/${UUID}/accept$`,
   'u'
 );
 
@@ -72,6 +86,7 @@ function isReviewedPath(path: string): boolean {
   return (
     FIXED_AUTHENTICATED_API_TARGETS.has(path) ||
     CANONICAL_ORGANISATION_AUTHENTICATED_API_TARGET.test(path) ||
+    CANONICAL_INVITATION_ACCEPT_AUTHENTICATED_API_TARGET.test(path) ||
     CANONICAL_SESSION_AUTHENTICATED_API_TARGET.test(path)
   );
 }
