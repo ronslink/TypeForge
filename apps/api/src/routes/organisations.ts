@@ -90,14 +90,65 @@ app.post('/invitations/:token/accept', async (c) => {
       expiresAt: orgInvitations.expiresAt,
       acceptedAt: orgInvitations.acceptedAt,
       orgName: organisations.name,
+      classOrgId: orgClasses.orgId,
     })
     .from(orgInvitations)
     .innerJoin(organisations, eq(orgInvitations.orgId, organisations.id))
+    .leftJoin(orgClasses, eq(orgInvitations.classId, orgClasses.id))
     .where(eq(orgInvitations.token, token))
     .limit(1);
 
   if (!invite) {
     return c.json({ error: 'Invitation not found', code: 'NOT_FOUND' }, 404);
+  }
+
+  // The token alone is not a credential. Bind acceptance to the invited mailbox
+  // before any write: a forwarded or leaked invitation must not let a different
+  // account join in the invitee's place, inherit the invited role, or consume
+  // their seat. Checked before the already-accepted shortcut so even the state
+  // of an invitation is not disclosed to a non-invitee.
+  const [account] = await db
+    .select({ email: users.email, emailVerified: users.emailVerified })
+    .from(users)
+    .where(eq(users.id, auth.userId))
+    .limit(1);
+
+  const accountEmail = account?.email.trim().toLowerCase() ?? null;
+  const inviteEmail = invite.email.trim().toLowerCase();
+
+  if (!accountEmail || accountEmail !== inviteEmail) {
+    return c.json(
+      {
+        error: 'This invitation was issued to a different email address.',
+        code: 'INVITATION_EMAIL_MISMATCH',
+      },
+      403
+    );
+  }
+
+  // Email is the only thing binding the invitation, so only an attested address
+  // can prove control of the mailbox it was sent to.
+  if (!account?.emailVerified) {
+    return c.json(
+      {
+        error: 'Verify your email address before accepting this invitation.',
+        code: 'EMAIL_VERIFICATION_REQUIRED',
+      },
+      403
+    );
+  }
+
+  // A class id is trusted only when it belongs to the inviting organisation.
+  // Without this, an invitation carrying another org's class id would add the
+  // member to a class they were never invited to. Fail closed before any write.
+  if (invite.classId && invite.classOrgId !== invite.orgId) {
+    return c.json(
+      {
+        error: 'Invitation references a class from another organisation.',
+        code: 'INVITATION_CLASS_ORG_MISMATCH',
+      },
+      409
+    );
   }
 
   if (invite.acceptedAt) {
