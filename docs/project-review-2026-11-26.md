@@ -3,6 +3,40 @@
 Independent review of `master` at `e51b3f1`. Gates were executed; production was probed live;
 source claims carry a `file:line`. Anything I could not verify is labelled as such.
 
+## Update — same day, after the review
+
+The findings below were acted on immediately. This section records what changed so the document is
+not read as current state; the analysis underneath is left as written, at `e51b3f1`.
+
+| Commit | Change |
+| --- | --- |
+| `80a052b` | `TypingInput` effect uses `void` for its dependency reads — the 2 lint errors that made HEAD red |
+| `671d39c` | CI runs the production build; the workflow now gates four tasks, not three |
+| `e731fb7` | This review, committed |
+| `a44d05b` | `PUT /sessions/:id` scopes the update to the caller — the §4.1 IDOR |
+| `4321e7e` | Invitation acceptance bound to the invited, verified mailbox; class must belong to the inviting org — §4.4 |
+| `ea16cf3` | Browser allowlist admits the org classes/invitations/settings and invitation-accept paths — §4.3 |
+| `37f832b` | Settings page calls the real `/api/v1/users/me*` paths (found while fixing §4.3) |
+
+Verification: CI runs #109 (`e731fb7`) and #110 (`37f832b`) both success, all four gates incl.
+build; production `/_app/version.json` is stamped after the `37f832b` push, so the fixes are live.
+Production builds are **not** gated by CI — Vercel's Git integration deploys on push, which is why
+fixing a red tree mattered more than usual here.
+
+Two corrections to this document:
+
+1. **§2's "structural gate gap" is now closed.** It described CI as typecheck/lint/test only. That
+   was true at `e51b3f1`; `671d39c` added the build gate.
+2. **§13's attribution was too broad.** The Cloudflare Workers / Hyperdrive / R2 / Queues / KV
+   claims live in `docs/architecture.md`. `README.md`'s stack table actually said "Hono 4.x on
+   Vercel"; its stale claims were different — PostgreSQL 17 "Regional", Hetzner/Vultr regional
+   deployment, Upstash Redis, S3-compatible storage, and the missing `.dev.vars.example` setup step.
+   Both files have since been rewritten.
+
+Still open: the P1 findings in §4 (billing seat revocation on cancel/failure, the `@ts-nocheck` API
+client, per-request pool creation, durable rate limiting, Stripe webhook tests), and the product
+decisions.
+
 ## Bottom line
 
 The product is **real**: it is deployed, serving real data, and the core loop is tested. The

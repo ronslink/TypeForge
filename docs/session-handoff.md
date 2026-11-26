@@ -1,189 +1,170 @@
 # Session handoff
 
-State of `master` at the end of the session that produced commits `58c3361`..`720b024`.
-Written so a fresh session can continue without re-deriving any of it.
+State at the end of the 2026-11-26 session. Written so a fresh session can continue without
+re-deriving it. **This is a snapshot** — check `git status`, `git log` and CI before trusting the
+numbers below.
 
 ## Where things stand
 
-`master` is level with `origin/master`, working tree clean. CI (`.github/workflows/ci.yml`)
-is green and runs typecheck, lint and test on every push to `master` and every PR.
-
-Verified locally with `pnpm exec turbo run typecheck lint test --force` (26/26 tasks).
-Run it before trusting any change; turbo's cache will otherwise hide regressions.
-
-## What landed
-
-| Commit | Change |
+| Item | Value |
 | --- | --- |
-| `58c3361` | Ported grapheme/committed-text/IME metrics, the `$lib/api` request layer, `bounded-json-body`, privacy-by-default schema + migration 0002 |
-| `0482264` | Adopted `bounded-json-body` in all 17 body-parsing routes; added the 48 `recovery_*` keys |
-| `fb27273` | Enabled `strict` type checking for `apps/web` |
-| `217a6ee` | Fixed billing's missing bearer token; one shared `createAuthenticatedFetch` replaced 10 hand-rolled wrappers |
-| `9d1cd5b`, `b640468`, `e42fb08`, `26305fa` | Silent-failure sweep: billing, practice and lesson session saves, certificate, org/success, progress, plus server-prose leaks |
-| `0132b33` | Raised the session body cap from 256 KiB to 2 MiB (the lower value lost long drills) |
-| `e7f9039` | Restored CI |
-| `24da715` | Server-side idempotency for `POST /sessions` (migration 0003) |
-| `a9e0220` | Translated the 48 `recovery_*` keys into all 15 locales |
-| `720b024` | **Wired the typing engine.** Scoring is by physical key against grapheme prompt units, composition-aware, using the previously inert primitives |
+| Branch / HEAD | `master` @ `37f832b` — "fix(web): call the settings endpoints on their real paths" |
+| vs. remote | **level with `origin/master`** (`37f832b`); no unpushed commits |
+| CI | run #109 (`e731fb7`): success. Run #110 (`37f832b`): **success** |
+| Production | https://www.typingscholar.com — `/api/health` 200, `/api/v1/lessons` 200 with 298 lessons |
+| Production build | `/_app/version.json` stamped 2026-11-26T19:54:55Z (`37f832b`), 13 s after the push — the P0 fixes are live |
+| Working tree | code clean; only this docs rewrite (README, architecture, this file) uncommitted |
+| Deploy path | push to `master` → Vercel Git integration, region `fra1`, **not gated by CI** |
 
-## The typing engine (was item 1, now largely done)
+The gate is `pnpm exec turbo run typecheck lint test build --force` (four tasks, not three). It was
+green for both `e731fb7` (run #109) and `37f832b` (run #110), and CI has included `build` since
+`671d39c`.
 
-`apps/web/src/lib/typing/typing-session.ts` is the single scoring kernel. All three
-scoring sites go through it: `(app)/practice/+page.svelte`, `(app)/learn/[lessonId]/+page.svelte`
-and `onboarding/+page.svelte` (the placement test). Nothing compares
-`event.key === expectedChar.char` any more.
+The previous revision of this file was a month old and wrong in both headline claims — it said
+`master` was level with `origin/master` and CI was green while the branch was 3 ahead and red. Those
+three commits, the two lint errors and the P0 fixes are now all pushed.
 
-The model, in one paragraph: a prompt is a list of **NFC grapheme units**, one per
-curriculum or generated character. Each unit's expected **physical key** is resolved from
-the layout the learner is being shown (`findCodeByChar` in `@typeforge/layouts`), falling
-back to the curriculum's own `code`. A keystroke is correct when it is that physical key,
-or when the produced grapheme equals the expected one (for characters no layout key can
-name). A miss never advances the cursor. Terminal states go through
-`transitionActivityOutcome`, so `text-finished` requires exact grapheme exhaustion and
-`user-stopped` requires the prompt not to be exhausted.
+## What landed recently
 
-What is live now that was inert before: `grapheme` (`normalizeText`), `committed-text`,
-`IMEHandler`, `strict-typing` (`getStrictInputDecision` is enforced on `beforeinput`),
-`activity-outcome`, and the new layout lookups.
+| Commit | Date | Change |
+| --- | --- | --- |
+| `a44d05b` | 2026-11-26 | `PUT /sessions/:id` now scopes the update to the caller — closes the review's P0 IDOR |
+| `4321e7e` | 2026-11-26 | Invitation acceptance bound to the invited (and verified) mailbox; class must belong to the inviting org |
+| `ea16cf3` | 2026-11-26 | Browser allowlist adds org classes/invitations/settings + invitation accept — the endpoints are no longer synthetic-403s |
+| `37f832b` | 2026-11-26 | Settings page calls the real endpoint paths |
+| `e731fb7` | 2026-11-26 | Committed the repo/project review |
+| `671d39c` | 2026-11-26 | CI now runs the production build |
+| `80a052b` | 2026-11-26 | `TypingInput` lint fix (the 2 errors that made HEAD red) |
+| `e51b3f1` | 2026-10-21 | Practice layout + natural sentences (the review's HEAD) |
+| `0798cbc` | 2026-10-20 | Require Stripe checkout before granting subscriptions/seats |
+| `45a54e3` | 2026-10-20 | Organisation invitations, classrooms, learner workflows |
 
-Fixes that fell out of it, each verified in a browser:
+[`project-review-2026-11-26.md`](project-review-2026-11-26.md) is the evidence base for the
+list below; it was written at `e51b3f1`, so re-read the code before trusting any `file:line` that
+the four fix commits may have moved.
 
-- Non-Latin drills are answerable on any OS layout. Verified: pressing `KeyA`/`KeyS`
-  scores `अ`/`स` in `learn/hi-alphabet-1` on a US keyboard layout (6/6 correct); the old
-  code scored all six as misses.
-- Modifiers, arrows, Escape and IME-owned keys are ignored instead of counting as misses
-  and resetting the streak.
-- `TypingInput` rendered `text.split('')` (UTF-16 code units), so a Devanagari conjunct was
-  three spans and the cursor index disagreed with the page's unit index. It now renders
-  prompt units.
-- **`TypingInput` was rendering a visible space between every letter.** Svelte 5 emits a
-  whitespace text node from the template formatting inside each character span. Keep the
-  prompt `{#each}` on one line and do not put an `{#if}` next to its text expression; the
-  cursor is drawn with `.char.current::before` for exactly this reason.
-- `TypingInput` now hosts an off-screen capture field, focused once per drill, so an OS
-  input method can compose. Composition commits are scored; pre-edit text is not; the
-  post-`compositionend` input echo is suppressed.
+## What is still open
 
-### What is still open in the engine
+| Priority | Item | Where |
+| --- | --- | --- |
+| P1 | Paid seats survive cancellation/non-payment; seat allocation never consults subscription status; only seat *increase* is checkout-gated | `apps/api/src/routes/billing.ts` |
+| P1 | API contract unchecked: the 1,200-line RPC client is `@ts-nocheck` | `apps/api/src/client.ts` |
+| P1 | A new Postgres client is created per API request and never closed | `apps/api/src/middleware/regional-routing.ts` |
+| P1 | Rate limiting is a per-instance `Map`; Upstash is a comment only | `apps/api/src/middleware/ratelimit.ts` |
+| P1 | Stripe webhooks untested; implemented over `db: any` casts | `apps/api/src/routes/billing.ts` |
+| P1 | `POST /contact` sends email unauthenticated; falls back to a personal Gmail when env is missing | `apps/api/src/routes/contact.ts` |
+| P1 | Half-built surfaces still shipped: the certificate page renders live stats but there is no `certificates` table and no verify URL; several gamification/notification tables have no reader or writer; `packages/assets` has no runtime consumer; parts of `packages/ui` and `packages/metrics` are unused | review §11 |
+| P1 | `consistency` and `rawWpm` are still faked as `finalAccuracy`/`finalWPM` on both drill pages | `(app)/practice`, `(app)/learn/[lessonId]` |
+| P1 | COPPA, SSO and `permissions.ts` in `packages/auth` are imported by nothing | `packages/auth/src` |
+| P2 | Deploy is independent of CI: a red commit reaches production | Vercel Git integration |
+| P2 | Node version drift in four places: `.nvmrc` 20.18.2, `engines >=20`, Vercel `24.x`, runtime `nodejs22.x` | repo/Vercel |
+| P2 | Prettier not enforced (21+ files unformatted at the old HEAD) | deliberate |
+| P2 | Live secrets sit in gitignored local files (`apps/web/.env.local`, `.vercel/.env.production.local`) on this workstation | do not commit or paste |
+| data | Pre-cutover restored dump has empty `user_progress`, `daily_stats`, `streaks`, `user_xp`, `key_mastery`; not backfilled | `docs/database-cutover.md` |
 
-- **`consistency` and `rawWpm` are still fake.** Both drill pages send
-  `consistency: finalAccuracy` and `rawWpm: finalWPM`. `MetricsEngine` and
-  `ConsistencyAnalyzer` are the primitives that should compute these, and they are still
-  unused.
-- Still unused anywhere under `apps/`: `KeystrokeAnalyzer`, `HesitationDetector`,
-  `SessionRecorder`, `RTLHandler`, `CharComparator` (the kernel uses `normalizeText`
-  instead), and `applyStrictCommittedText` outside its own test.
-- **The onboarding placement test has no capture field**, so composition is not scored
-  there and `handleKeydown` bails out while `event.isComposing`. Wiring it means giving it
-  a `TypingInput`, which it does not currently use.
-- **Only synthetic composition events were tested.** No real OS IME (Korean Dubeolsik,
-  Chinese pinyin, macOS Devanagari transliteration) has been exercised. `ime.test.ts` and
-  the kernel tests cover the state machine; a real IME is still unverified.
-- Practice wordlists for non-Latin languages contain clusters no single key produces
-  (Hindi `क्या`), so those rely on the commit path. The curriculum lessons are defined at
-  key granularity and are the better-tested surface.
-- `TypingInput`'s `onWordComplete` is still only used by the lesson page.
+## Open product decisions
 
-## Other work remaining
+1. **Seat revocation.** Decide the policy before patching billing: on cancellation / `past_due` /
+   `incomplete`, are paid seats revoked immediately, at period end, or never? The P1 above is a
+   product question first.
+2. **Durable rate limiting.** Upstash, a Vercel/edge primitive, or accept that the in-process `Map`
+   only stops accidents. Anything durable is a new dependency and a new secret.
+3. **Codex `dbde` governance stack.** A large unmounted worktree (`~/.codex/worktrees/dbde`):
+   canonical billing pipeline, privacy lifecycle, adult eligibility. Its own manifest declares all
+   nine gates blocked. A product decision: adopt, cherry-pick, or abandon.
+4. **Codex `caf3` worktree.** `apps/api/src/routes/lessons.commerce.test.ts` in that worktree is
+   referenced by no git ref — the only orphan of that set. Keep as reference or delete.
+5. **Auth provider portability.** Clerk lock-in is small on the server (one `verifyToken` in
+   `packages/auth/src/clerk.ts`, one consumer in `apps/api/src/middleware/auth.ts`) and centralised
+   on the client (`createAuthenticatedFetch`). Data uses internal UUIDs, not `clerkId`. Do not
+   migrate now; buy portability instead: generalise `users.clerkId`, move COPPA birth
+   year/consent out of Clerk `publicMetadata`, and put one adapter in front of `svelte-clerk`.
+6. **Multi-region / data residency.** The docs now state the truth: one cluster, one region. If
+   K-12 or institutional customers demand residency, that is a project, not a config change.
+7. **Which half-built surfaces ship.** Certificates, gamification, org policies and `packages/assets`
+   are either finished or hidden; right now they are visible but partial.
 
-**1. `caf3`'s unique file.** `apps/api/src/routes/lessons.commerce.test.ts` in the Codex
-worktree `C:/Users/ronon/.codex/worktrees/caf3/TypeForge` is the only artifact in that
-whole set referenced by no git ref. `dbde`'s state is safe (it equals the Codex checkpoint
-tree `e5293c9`).
+## Typing engine — current truth
 
-**2. Decide on the Codex `dbde` governance work.** Billing canonical pipeline, privacy
-lifecycle, adult eligibility, 601 new files. Unmounted, large, and its own manifest
-declares all 9 gates blocked. A product decision, not a technical one.
+`apps/web/src/lib/typing/typing-session.ts` is the single scoring kernel; practice, learn and the
+onboarding placement test all go through it. Scoring is physical-key-against-grapheme and
+composition aware.
 
-**3. Auth provider portability** (see below).
-
-**4. Prettier is not enforced.** 21+ files were already unformatted at HEAD, so a format
-gate would be red on arrival. Deliberately excluded from CI. Note that the one-line prompt
-`{#each}` in `TypingInput.svelte` is long on purpose (see the whitespace gotcha above);
-do not let `prettier --write` reflow it.
-
-**5. No Postgres integration test for idempotency.** The 25 tests are pure unit tests on
-the library; the route path is covered by typecheck only. Migration 0003 has never been
-applied.
-
-## Auth / Clerk — lock-in is a strategy concern
-
-Measured coupling:
-
-- **Server: tiny.** Verification is one `verifyToken` call in `packages/auth/src/clerk.ts`.
-  `getAuthState`/`extractBearerToken` are consumed by exactly one file,
-  `apps/api/src/middleware/auth.ts`.
-- **Client: already centralized.** Token acquisition goes through
-  `createAuthenticatedFetch({ getToken })`. `svelte-clerk` still appears in ~16 files, mostly
-  `useClerkContext()` plus the prebuilt `SignIn`/`SignUp`/`UserButton`/`UserProfile`.
-- **Data: already provider-agnostic.** Every internal FK and the Stripe linkage
-  (`entityId`, `stripe_customer_id`) uses the internal UUID, **not** `clerkId`. Sessions,
-  progress, XP and billing do not move in a provider swap.
-- No Clerk webhooks, no Clerk Organizations, no `clerkClient`. Only `coppa.ts` reads Clerk
-  `publicMetadata` (birth year, parental consent).
-
-**Recommendation: do not migrate now.** For lock-in specifically, buy portability instead of
-replacing the vendor — three bounded changes convert "we are locked in" into "a swap is a
-planned project":
-
-1. `users.clerkId` is `text UNIQUE NOT NULL` — a provider-specific column in the core identity
-   table. Generalise it (`auth_provider` + `provider_subject`, or an `identities` table) while
-   the data is small.
-2. Move COPPA birth-year/consent out of Clerk `publicMetadata` into your own schema, so
-   compliance data is not held by the vendor.
-3. Put one adapter in front of `svelte-clerk` so pages stop importing it directly, leaving the
-   hosted UI components as the only Clerk-specific surface.
-
-Then migrate only when a concrete driver bites — per-MAU cost, data residency for K-12 or
-institutional customers, or the enterprise-SSO tier that `packages/auth/src/sso.ts` implies.
+Still not done: `consistency`/`rawWpm` are faked (above); the placement test has **no capture
+field**, so composition is not scored there; no real OS IME (Korean, pinyin, macOS Indic) has been
+exercised — only synthetic composition events. Still unused under `apps/`: `KeystrokeAnalyzer`,
+`HesitationDetector`, `SessionRecorder`, `RTLHandler`, `CharComparator`, and `applyStrictCommittedText`
+outside its own test.
 
 ## Gotchas that will bite a fresh session
 
-- **BOMs.** The file-edit tools strip UTF-8 BOMs, and many files have one at HEAD. After
-  edits, compare against `git show HEAD:<path>` and restore any BOM that was lost, or the
-  diff fills with unrelated churn. `apps/web/src/routes/onboarding/+page.svelte` has one.
-- **`packages/ui` changes need a dev-server restart with a cleared dep cache.** Vite
-  pre-bundles the workspace package into `apps/web/node_modules/.vite/deps/@typeforge_ui.js`,
-  and editing `packages/ui` does **not** invalidate it. Symptom: the old component keeps
-  rendering and your markup changes appear to have no effect. Fix:
-  `Remove-Item -Recurse -Force apps/web/node_modules/.vite` then restart `vite dev`.
-- **Svelte 5 whitespace.** Template indentation inside an element becomes a real text node.
-  A prompt rendered one unit per span will show a space between every letter if you let
-  Prettier or habit put the expression on its own line, and an `{#if}` next to a text
-  expression emits an extra space node. Keep both on one line.
-- **`apps/web` type-checks `apps/api`.** `svelte-check` pulls api sources in through the
-  `@typeforge/api` path mapping. Under `apps/web`'s config this used to be non-strict, where
-  truthiness narrowing on a discriminant silently fails. Use `parsedBody.ok === false`, not
-  `!parsedBody.ok`.
+- **BOMs.** 36 tracked files under `apps/` and `packages/` start with a UTF-8 BOM (for
+  example `apps/web/src/app.d.ts`, `apps/web/src/routes/(app)/+layout.svelte`,
+  `apps/web/src/routes/privacy-policy/+page.svelte`). The edit tools strip BOMs, which turns a
+  two-line change into a whole-file diff. Compare with `git show HEAD:<path>` and restore with
+  `[System.IO.File]::WriteAllText($p, $text, (New-Object System.Text.UTF8Encoding($true)))`. This
+  docs rewrite has no BOM in any of the three files; `README.md` and `docs/architecture.md` do use
+  CRLF in the working tree.
+- **`packages/ui` changes need a dev-server restart with a cleared dep cache.** Vite pre-bundles the
+  workspace package into `apps/web/node_modules/.vite/deps/@typeforge_ui.js`, and editing
+  `packages/ui` does **not** invalidate it. Symptom: the old component keeps rendering. Fix:
+  `Remove-Item -Recurse -Force apps/web/node_modules/.vite`, then restart `vite dev`.
+- **Svelte 5 whitespace.** Template indentation inside an element becomes a real text node. A prompt
+  rendered one unit per span shows a space between every letter if the expression is put on its own
+  line; an `{#if}` next to a text expression emits an extra space node. Keep the prompt `{#each}` on
+  one line. `TypingInput.svelte` is long on purpose.
+- **`apps/web` type-checks `apps/api`.** `svelte-check` pulls API sources in through the
+  `@typeforge/api` path mapping. `apps/api/src/client.ts` is `@ts-nocheck`, so client/route drift is
+  invisible to every gate. Use `parsedBody.ok === false`, not `!parsedBody.ok`, for narrowing.
 - **Don't run `prettier --write` broadly.** Most page files were unformatted before this work;
-  formatting them buries real changes. Wrap only new lines to match Prettier's output.
-- **Catalog invariants.** `apps/web/src/lib/i18n/catalogs.test.ts` requires identical key sets
-  across all 16 catalogs, intact placeholders and template tokens, no HTML drift, no mojibake,
-  and a value that differs from English unless the key is in `globallyInvariantKeys`. The
-  `recovery_*` keys were removed from that list once translated — do not re-add them.
-- **Body caps.** `BOUNDED_JSON_BODY_POLICIES.sessionSubmission` and `keystrokeBatch` are 2 MiB
-  with a proportional node cap. The previous 256 KiB value silently rejected long drills with a
-  413. A test asserts the headroom; do not tighten it.
+  formatting them buries real changes. Wrap only new lines.
+- **Catalog invariants.** All **16** catalogs under `apps/web/messages/` must keep identical key
+  sets (en.json has **620** keys at this HEAD), intact placeholders/template tokens, no HTML drift,
+  no mojibake, and values that differ from English unless allowlisted. `apps/web/src/lib/i18n/catalogs.test.ts`
+  enforces this. `recovery_*` keys were removed from the invariant list once translated — do not
+  re-add them.
+- **Body caps.** `BOUNDED_JSON_BODY_POLICIES.sessionSubmission` and `keystrokeBatch` are **2 MiB**
+  with proportional node caps (`2_097_152` bytes, 262,144 nodes). The old 256 KiB silently rejected
+  long drills with a 413; a test asserts the headroom — do not tighten it.
 - **Idempotency keys.** The client key is `session:<scope>:<uuid>` from
-  `$lib/api/idempotency.ts`; the server stores only a versioned SHA-256 plus a payload
-  fingerprint. Client requests pass it as `header: { 'Idempotency-Key': key }` because the Hono
-  RPC client takes `header` in its args, not as a `RequestInit`.
-- **Keystroke payloads now carry the layout's character, not the OS's.** `attempt.produced`
-  is the character the *active layout* prints for the pressed physical key, so stored
-  `character`/`expected` stay comparable for a learner on a different OS layout. One
-  `POST /sessions` record is written per scored unit, so a multi-unit IME commit produces
-  several records.
-- **Migration journal is at `0003`.** `db:generate` works offline from the local snapshot, but
-  `db:migrate` has not been run against any database.
-- **CI status can be read from the public API** without auth:
-  `https://api.github.com/repos/ronslink/TypeForge/actions/workflows/249489584/runs`. The
-  workflow id is reused from the pre-migration CI that commit `91aa446` removed, so run numbers
-  are continuous with the old history (runs #90–#91 are the old, failing ones).
-- **Browser verification recipe that works here.** The `browser` tool session is read-only
-  (no clicks/typing). Playwright is installed globally, not in this repo — import it from
+  `apps/web/src/lib/api/idempotency.ts`; the server stores a versioned SHA-256 plus a payload
+  fingerprint. Pass it as `header: { 'Idempotency-Key': key }` in the Hono RPC args (not as a
+  `RequestInit`). Integration tests now cover replay and key reuse against Postgres-in-PGlite.
+- **Keystroke payloads carry the layout's character, not the OS's.** `attempt.produced` is what the
+  active layout prints for the pressed physical key, so stored `character`/`expected` stay
+  comparable across OS layouts. One session record is written per scored unit, so a multi-unit IME
+  commit produces several records.
+- **Migration journal is at `0004`** (five migrations, `0000`–`0004`). `db:generate` works offline
+  from the schema; the PGlite harness replays the committed migrations, and the production database
+  was migrated during the 2026-10-02 cutover. Never run `drizzle-kit push` against the managed
+  cluster — use `db:migrate`, and try a migration on a throwaway database first.
+- **Env loading.** Vite loads `apps/web/.env` automatically. The root `.env.example` is a contract
+  only; nothing in the repo auto-loads a root `.env`, so export `DATABASE_URL` (and friends) into
+  the process environment for `pnpm dev` and the `db:*` scripts.
+- **CI status is public** without auth:
+  `https://api.github.com/repos/ronslink/TypeForge/actions/workflows/249489584/runs`. Workflow id is
+  historical; run numbers are continuous (#109 succeeded on `e731fb7`, #110 on `37f832b`).
+- **Deploy verification.** Push triggers Vercel immediately; CI runs in parallel. Check what is
+  actually live with `https://www.typingscholar.com/_app/version.json` (ms epoch build stamp) and
+  the `x-vercel-id` response header (region `fra1`). Do not assume a pushed commit is deployed
+  until the stamp matches.
+- **Browser verification recipe.** The `browser` tool session is read-only (no clicks/typing).
+  Playwright is installed globally, not in this repo — import it from
   `file:///C:/Users/ronon/AppData/Roaming/npm/node_modules/@playwright/test/node_modules/playwright/index.mjs`,
-  launch `chromium`, and drive `http://localhost:5173` from a throwaway script. `@typeforge/ui`
-  components are pre-bundled (see above), so clear `.vite` first. Locators: use
-  `page.locator("button").filter({ hasText: "..." })`; `getByRole` with an exact name does not
-  match these cards, and `element.click()` from inside `page.evaluate` does not trigger
-  Svelte's delegated handlers — use a real `locator.click()`.
+  launch `chromium`, and drive `http://localhost:5173` from a throwaway script. Clear `.vite` first
+  (see above). Locators: `page.locator("button").filter({ hasText: "..." })`; `getByRole` with an
+  exact name does not match these cards, and `element.click()` inside `page.evaluate` does not
+  trigger Svelte's delegated handlers — use a real `locator.click()`.
+
+## Running it locally
+
+```bash
+pnpm install
+cp apps/web/.env.example apps/web/.env     # set PUBLIC_CLERK_PUBLISHABLE_KEY + CLERK_SECRET_KEY
+export DATABASE_URL="postgresql://…@<host>:25061/typeforge?sslmode=require"
+pnpm db:migrate && pnpm db:seed
+pnpm dev                                  # web app + mounted API on http://localhost:5173
+```
+
+Without Clerk keys every request throws in `hooks.server.ts`, so there is no UI and no e2e — that is
+also why the e2e suite does not exist yet (see `docs/completion-audit.md`).
