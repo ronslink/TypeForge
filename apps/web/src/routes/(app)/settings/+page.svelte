@@ -7,13 +7,11 @@
   import { ALL_LANGUAGES } from '$lib/i18n/languages';
   import { t } from '$lib/stores/locale';
   import { createAuthenticatedFetch } from '$lib/api/authenticated-fetch';
-  import { createApiClient } from '@typeforge/api/client';
 
   const ctx = useClerkContext();
   const authFetch = createAuthenticatedFetch({
     getToken: async () => (await ctx?.session?.getToken()) ?? null,
   });
-  const api = createApiClient('', authFetch);
 
   // -------------------------------------------------------------------------
   // Persisted preferences (localStorage + backend sync)
@@ -58,7 +56,14 @@
       soundEnabled: soundEffects,
     };
     const timer = setTimeout(() => {
-      api.users.me.preferences.$put({ json: payload }).catch(() => {
+      // Addressed directly rather than through the RPC client: the hand-written
+      // client has no `/api/v1/users/me` entry, so `api.users.me...` resolved to
+      // `/users/me`, which is outside the reviewed targets and 404s server-side.
+      void authFetch('/api/v1/users/me/preferences', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }).catch(() => {
         // Non-blocking fallback to localStorage
       });
     }, 350);
@@ -73,7 +78,7 @@
     strictMode       = localStorage.getItem(LS_STRICT)   === 'true';
 
     try {
-      const res = await api.users.me.$get();
+      const res = await authFetch('/api/v1/users/me');
       if (res.ok) {
         const data = (await res.json()) as {
           user?: {
